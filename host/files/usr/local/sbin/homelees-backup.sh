@@ -31,11 +31,13 @@ SYSTEM_PATHS=(
     /opt/stacks
     /home/komodo
     /home/beszel /home/octo-fiesta
+    /home/sso
     /home/nextcloud/config
     /home/navidrome/data
     /home/books
     /DATA/AppData/jellyfin
     /etc /usr/local/sbin /var/www/html
+    /root/.config/homelees
     /root/.config/rclone
     "$DUMPS"
 )
@@ -64,7 +66,7 @@ while IFS= read -r db; do
     out="$DUMPS/sqlite$(dirname "$db")"; mkdir -p "$out"
     if timeout 120 sqlite3 -readonly "$db" ".backup '$out/$(basename "$db")'" 2>/dev/null; then :; else
         log "warn: sqlite backup failed for $db (raw file still included)"; fi
-done < <(find /opt/stacks /home/beszel /home/navidrome/data /DATA/AppData/jellyfin \
+done < <(find /opt/stacks /home/beszel /home/sso/authelia/data /home/books /home/octo-fiesta /home/navidrome/data /DATA/AppData/jellyfin \
             \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' \) -size +0 \
             -not -name 'logs.db' -not -path '*/node_modules/*' 2>/dev/null)
 
@@ -78,6 +80,9 @@ backup_to() {  # backup_to <repo>
         --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 }
 
+if [ -f /opt/stacks/AGENTrecovery.md ]; then
+    install -m 644 /opt/stacks/AGENTrecovery.md /mnt/media/Backups/AGENTrecovery.md
+fi
 backup_to "$LOCAL_REPO"
 OFFSITE=skipped
 if rclone listremotes 2>/dev/null | grep -qx "${GDRIVE_REMOTE}:"; then

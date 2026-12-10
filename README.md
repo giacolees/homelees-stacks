@@ -138,6 +138,7 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 | 🔐 | [Remote access & SSO](docs/access.md) | NetBird, Caddy, Authelia, OIDC apps |
 | 🛡️ | [Host security](docs/security.md) | SSH, firewall (nftables), unattended upgrades |
 | 📈 | [Monitoring, alerts & backups](docs/monitoring.md) | health check, image updates, Telegram bot, restic |
+| 🚑 | [Disaster recovery runbook](AGENTrecovery.md) | unencrypted agent/admin guide to rebuild or migrate from restic |
 | 💾 | [Storage](docs/storage.md) | the 18 TB media disk and its folders |
 | 🗃️ | [Retired services & archive](docs/history.md) | what was removed and where its data went |
 

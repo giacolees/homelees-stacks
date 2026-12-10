@@ -30,12 +30,17 @@ remote named `gdrive` (type `drive`, scope `drive.file`) for **root**:
 
 What is backed up (tags):
 - `system` — `/opt/stacks` (incl. `.env` secrets, only ever stored encrypted),
-  `/opt/stacks/komodo`, app state in `/home/{beszel,octo-fiesta}`,
+  `/home/komodo`, `/home/sso` (Authelia users, passkeys DB, OIDC/session secrets, Caddy certs),
+  app state in `/home/{beszel,octo-fiesta}`,
   `/home/nextcloud/config`, `/home/navidrome/data`, `/home/books` (CWA +
   Shelfmark state), Jellyfin config
-  (`/DATA/AppData/jellyfin`), `/etc`, `/usr/local/sbin`, `/var/www/html`, and
+  (`/DATA/AppData/jellyfin`), `/etc`, `/usr/local/sbin`, `/var/www/html`,
+  `/root/.config/homelees`, `/root/.config/rclone`, and
   `/home/backup/dumps`: consistent dumps of MariaDB (Nextcloud),
   MongoDB (Komodo) and an online-API copy of every SQLite DB.
+- Plaintext recovery guide: `/opt/stacks/AGENTrecovery.md` is also copied to
+  `/mnt/media/Backups/AGENTrecovery.md` (unencrypted, next to the restic repo)
+  so an agent or operator can read it before unlocking the backup.
 - `nextcloud` — `/mnt/media/Nextcloud/data` (previews/caches excluded).
 - Not backed up: Movies/TV/Music/Downloads (re-downloadable), transcodes, caches.
   Excludes: `/etc/homelees/backup-excludes.txt`.
