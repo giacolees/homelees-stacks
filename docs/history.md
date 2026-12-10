@@ -2,6 +2,10 @@
 
 [← back to overview](../README.md)
 
+## Retired: Ferdium Server — 2026-12-10
+
+Stack removed (`ferdium-server` container, `/opt/stacks/ferdium`, `/home/ferdium`, and backup paths in `homelees-backup.sh`).
+
 ## Retired reading services
 
 Shelfarr and Grimmory were removed on 2026-11-04. Their library data is

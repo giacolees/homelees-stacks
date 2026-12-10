@@ -8,7 +8,6 @@
 # After editing: sudo systemctl restart docker-published-firewall.service
 #                sudo /usr/local/sbin/netbird-remote-access.sh
 3000  docker  homepage
-3333  docker  ferdium
 4533  docker  navidrome
 5055  docker  seerr
 5275  docker  octo-fiesta

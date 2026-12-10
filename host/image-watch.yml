@@ -45,9 +45,6 @@
 - name: ghcr.io/v1ck3s/octo-fiesta:b6a48b8
   watch_repo: true
   include_tags: ['^v?\d+\.\d+(\.\d+)?$']
-- name: ferdium/ferdium-server:2.0.14
-  watch_repo: true
-  include_tags: ['^\d+\.\d+\.\d+$']
 - name: henrygd/beszel:0.20.0
   watch_repo: true
   include_tags: ['^\d+\.\d+\.\d+$']

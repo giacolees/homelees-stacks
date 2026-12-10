@@ -66,7 +66,7 @@ Everything is reachable only from home or over the VPN. Nothing is exposed to th
 <td align="center"><img src="docs/assets/icons/caddy.png" width="40"> <img src="docs/assets/icons/authelia.png" width="40"><br><b><a href="docs/access.md#sso--https-optstackssso--httpsservicehomeleesparty">Caddy · Authelia</a></b><br><sub>HTTPS + passkey SSO</sub></td>
 <td align="center"><img src="docs/assets/icons/netbird.png" width="40"><br><b><a href="docs/access.md">NetBird</a></b><br><sub>Private remote access</sub></td>
 <td align="center"><img src="docs/assets/icons/restic.png" width="48"><br><b><a href="docs/monitoring.md#backups-restic">restic</a></b><br><sub>Nightly backups</sub></td>
-<td align="center"><img src="docs/assets/icons/telegram.png" width="40"> <img src="docs/assets/icons/ferdium.png" width="40"><br><b><a href="docs/monitoring.md#telegram-bot-optstackstelegram-bot">Telegram bot</a> · <a href="docs/services/ferdium.md">Ferdium</a></b><br><sub>Alerts · app sync 👤</sub></td>
+<td align="center"><img src="docs/assets/icons/telegram.png" width="40"><br><b><a href="docs/monitoring.md#telegram-bot-optstackstelegram-bot">Telegram bot</a></b><br><sub>Alerts</sub></td>
 </tr>
 </table>
 
@@ -141,7 +141,7 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 | 💾 | [Storage](docs/storage.md) | the 18 TB media disk and its folders |
 | 🗃️ | [Retired services & archive](docs/history.md) | what was removed and where its data went |
 
-**Per service:** [Homepage](docs/services/homepage.md) · [Komodo](docs/services/komodo.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Seerr](docs/services/requests.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Ferdium](docs/services/ferdium.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
+**Per service:** [Homepage](docs/services/homepage.md) · [Komodo](docs/services/komodo.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Seerr](docs/services/requests.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
 
 ## 📂 Repository layout
 
@@ -155,6 +155,6 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 └── README.md              you are here
 ```
 
-Stacks: `beszel` `books` `downloads` `ferdium` `homepage` `jellyfin` `komodo` `navidrome` `nextcloud` `octo-fiesta` `requests` `sso` `telegram-bot`
+Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `komodo` `navidrome` `nextcloud` `octo-fiesta` `requests` `sso` `telegram-bot`
 
 <sub>Icons from <a href="https://github.com/homarr-labs/dashboard-icons">dashboard-icons</a> and each project's own artwork; trademarks belong to their owners.</sub>

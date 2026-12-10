@@ -30,7 +30,7 @@ remote named `gdrive` (type `drive`, scope `drive.file`) for **root**:
 
 What is backed up (tags):
 - `system` — `/opt/stacks` (incl. `.env` secrets, only ever stored encrypted),
-  `/opt/stacks/komodo`, app state in `/home/{beszel,ferdium,octo-fiesta}`,
+  `/opt/stacks/komodo`, app state in `/home/{beszel,octo-fiesta}`,
   `/home/nextcloud/config`, `/home/navidrome/data`, `/home/books` (CWA +
   Shelfmark state), Jellyfin config
   (`/DATA/AppData/jellyfin`), `/etc`, `/usr/local/sbin`, `/var/www/html`, and
@@ -51,7 +51,7 @@ R=/mnt/media/Backups/restic          # or rclone:gdrive:homelees-restic
 sudo -E restic -r $R snapshots
 sudo systemctl start homelees-backup.service       # run now
 # Restore one app into a scratch dir, then compare / copy back:
-sudo -E restic -r $R restore latest --tag system --include /home/ferdium --target /home/backup/restore-test
+sudo -E restic -r $R restore latest --tag system --include /home/beszel --target /home/backup/restore-test
 # Databases: restore the dump from /home/backup/dumps, e.g.
 #   zcat nextcloud-mariadb.sql.gz | docker exec -i nextcloud-db sh -c 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD"'
 #   docker exec -i komodo-mongo-1 sh -c 'mongorestore --archive --gzip --drop -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < komodo-mongo.archive.gz
@@ -96,24 +96,30 @@ Rollback = restore the previous tag and `up -d` again (old images are kept 7 day
 
 ## Telegram bot (`/opt/stacks/telegram-bot`)
 
-[@homelees_bot](https://t.me/homelees_bot), **read-only**, answers only the
-admin chat (`TG_CHAT_ID`; others are ignored and logged).
+[@homelees_bot](https://t.me/homelees_bot), answers only authorized admin chats
+(`TG_CHAT_ID`; others are ignored and logged).
 
-- Commands: `/status`, `/containers`, `/disk`, `/backup`, `/health`, `/smart`,
-  `/vpn`, `/updates`, `/help`.
+- **Audit commands (read-only, always open)**: `/status`, `/containers`, `/disk`,
+  `/backup`, `/health`, `/smart`, `/vpn`, `/updates`, `/help`.
+- **Media & auth commands (Authelia-gated)**: `/download <title>`, `/film`, `/tv`,
+  `/anime`, `/book` (alias `/books`), `/unlock`, `/lock`.
+  - Write commands require an active in-memory session (default 15 min, revocable via `/lock`).
+  - If locked, the bot stores the pending command with a single-use 2-minute nonce and sends an `[🔓 Unlock & Run]` button pointing to `https://bot-auth.homelees.party/unlock?nonce=...` (NetBird + Authelia `two_factor` via Caddy -> loopback `127.0.0.1:8787` + `X-Bot-Auth-Secret` + 1-to-1 `TG_USER_MAP` check), then resumes the command and redirects back to Telegram.
+  - Films, TV Series, and Anime auto-grab **only** when an **Italian + 1080p** release is found; otherwise the bot prompts with inline fallback buttons before grabbing.
+  - Books search **Shelfmark** (Anna's Archive / Direct Download, with LibGen switch and pagination), let you pick a specific edition/format, queue the download via VPN → Calibre-Web-Automated ingest, and update the message once the download completes or fails. No `DELETE` calls are ever issued.
 - Push alerts come from the host, not the bot: `tg-notify` (health check on
   change, backup failures, SMART, any failed homelees systemd unit via
   `notify-failure@.service` `OnFailure=` drop-ins), `homelees-image-updates`
   (new Docker image versions, 08:45), and
   `homelees-digest.timer` (daily report at 09:00).
-- Built locally (`Dockerfile`, `app/bot.py`; base `python:3.13.17-slim-bookworm`,
+- Built locally (`Dockerfile`, `app/bot.py`, `app/auth.py`, `app/media.py`, `app/books.py`; base `python:3.13.17-slim-bookworm`,
   `python-telegram-bot==22.8`), image `homelees/telegram-bot:1.0.0`.
 - Docker access only through `tecnativa/docker-socket-proxy:0.3.0`
-  (`CONTAINERS=1`, everything else denied) on an `internal` network. Host data
+  (`CONTAINERS=1`, everything else denied) on an `internal` network; Radarr, Sonarr, and `shelfmark-proxy` (a read-only `caddy:2.11.4-alpine` sidecar in `downloads` exposing only Shelfmark `:8084`) are reached over an isolated `arr-bot` bridge network (no qBittorrent/Prowlarr/LAN access). Host data
   comes from `/var/lib/homelees-status/*.json` (read-only mount), written by
   `homelees-healthcheck` and `homelees-backup`. Container is read-only, non-root,
-  all capabilities dropped, 128 MB limit. No published ports (long polling).
-- Secrets: `.env` here and `/etc/homelees/telegram.env` (both 0600). **Rotate the token**: `/revoke` in
+  all capabilities dropped, 128 MB limit. Loopback-only callback port (`127.0.0.1:8787`).
+- Secrets: `.env` here (`TG_TOKEN`, `TG_CHAT_ID`, `TG_USER_MAP`, `BOT_AUTH_SECRET`, `RADARR_API_KEY`, `SONARR_API_KEY`, `SHELFMARK_API_KEY`), `downloads/.env` (`SHELFMARK_API_KEY`), `sso/.env` (`BOT_AUTH_SECRET`), and `/etc/homelees/telegram.env` (all 0600). **Rotate the token**: `/revoke` in
   @BotFather, then update both files and `sudo docker compose up -d` here.
 
 ```bash

@@ -34,10 +34,6 @@
 │   ├── compose.yaml
 │   ├── .env                  # admin password + agent key/token (gitignored, 0600)
 │   └── .env.example          # committed template with placeholders
-├── ferdium/                  # Ferdium client sync & recipe server
-│   ├── compose.yaml
-│   ├── .env                  # runtime config (gitignored, mode 0600)
-│   └── .env.example          # committed template with placeholders
 ├── navidrome/                # Subsonic/OpenSubsonic music server & web player
 │   ├── compose.yaml
 │   ├── .env                  # version pin & optional Last.fm keys (gitignored, 0600)

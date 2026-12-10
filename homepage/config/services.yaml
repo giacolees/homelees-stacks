@@ -2,12 +2,6 @@
 # /opt/stacks/sso). Old http://<host>:<port> URLs still work as a fallback.
 # Server status is provided by the Glances info widget (widgets.yaml).
 
-- Sync:
-    - Ferdium:
-        icon: ferdium.png
-        href: https://ferdium.{{HOMEPAGE_VAR_DOMAIN}}
-        description: Client sync & workspaces
-
 - Files:
     - Nextcloud:
         icon: nextcloud.png

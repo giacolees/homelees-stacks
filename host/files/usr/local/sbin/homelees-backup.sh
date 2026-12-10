@@ -30,7 +30,7 @@ trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
 SYSTEM_PATHS=(
     /opt/stacks
     /home/komodo
-    /home/beszel /home/ferdium /home/octo-fiesta
+    /home/beszel /home/octo-fiesta
     /home/nextcloud/config
     /home/navidrome/data
     /home/books
@@ -65,7 +65,7 @@ while IFS= read -r db; do
     out="$DUMPS/sqlite$(dirname "$db")"; mkdir -p "$out"
     if timeout 120 sqlite3 -readonly "$db" ".backup '$out/$(basename "$db")'" 2>/dev/null; then :; else
         log "warn: sqlite backup failed for $db (raw file still included)"; fi
-done < <(find /opt/stacks /home/beszel /home/ferdium /home/navidrome/data /DATA/AppData/jellyfin \
+done < <(find /opt/stacks /home/beszel /home/navidrome/data /DATA/AppData/jellyfin \
             \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' \) -size +0 \
             -not -name 'logs.db' -not -path '*/node_modules/*' 2>/dev/null)
 

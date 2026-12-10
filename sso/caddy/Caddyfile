@@ -34,6 +34,14 @@
 		reverse_proxy 127.0.0.1:9091
 	}
 
+	@botauth host bot-auth.{$DOMAIN}
+	handle @botauth {
+		import sso
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Bot-Auth-Secret {$BOT_AUTH_SECRET}
+		}
+	}
+
 	# ---- behind SSO (browser-only admin UIs) --------------------------------
 	@home host home.{$DOMAIN}
 	handle @home {
@@ -125,10 +133,6 @@
 	@beszel host beszel.{$DOMAIN}
 	handle @beszel {
 		reverse_proxy 127.0.0.1:8090
-	}
-	@ferdium host ferdium.{$DOMAIN}
-	handle @ferdium {
-		reverse_proxy 127.0.0.1:3333
 	}
 
 	handle {

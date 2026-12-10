@@ -5,9 +5,6 @@ color: slate
 headerStyle: boxed
 statusStyle: dot
 layout:
-  Sync:
-    style: row
-    columns: 1
   Music:
     style: row
     columns: 2
