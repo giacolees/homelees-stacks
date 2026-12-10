@@ -40,7 +40,6 @@ SYSTEM_PATHS=(
     "$DUMPS"
 )
 NEXTCLOUD_PATHS=(/mnt/media/Nextcloud/data)
-MUSIC_PATHS=(/home/navidrome/music)
 
 mountpoint -q /mnt/media || fail "/mnt/media is not mounted"
 mkdir -p "$DUMPS/sqlite" "$RESTIC_CACHE_DIR"
@@ -70,23 +69,20 @@ done < <(find /opt/stacks /home/beszel /home/navidrome/data /DATA/AppData/jellyf
             -not -name 'logs.db' -not -path '*/node_modules/*' 2>/dev/null)
 
 # ---------- 2. snapshots ---------------------------------------------------
-backup_to() {  # backup_to <repo> <include-music:yes|no>
-    local repo=$1 music=$2
+backup_to() {  # backup_to <repo>
+    local repo=$1
     log "== repo $repo"
     restic -r "$repo" backup -q --tag system    --exclude-file "$EXCLUDES" --exclude-caches "${SYSTEM_PATHS[@]}"
     restic -r "$repo" backup -q --tag nextcloud --exclude-file "$EXCLUDES" "${NEXTCLOUD_PATHS[@]}"
-    if [ "$music" = yes ]; then
-        restic -r "$repo" backup -q --tag music "${MUSIC_PATHS[@]}"
-    fi
     restic -r "$repo" forget -q --prune --group-by host,tags \
         --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 }
 
-backup_to "$LOCAL_REPO" yes
+backup_to "$LOCAL_REPO"
 OFFSITE=skipped
 if rclone listremotes 2>/dev/null | grep -qx "${GDRIVE_REMOTE}:"; then
     restic -r "$GDRIVE_REPO" cat config >/dev/null 2>&1 || restic -r "$GDRIVE_REPO" init -q
-    backup_to "$GDRIVE_REPO" no
+    backup_to "$GDRIVE_REPO"
     OFFSITE=ok
 else
     log "offsite skipped: rclone remote '${GDRIVE_REMOTE}' not configured"

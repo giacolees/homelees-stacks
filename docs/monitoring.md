@@ -18,7 +18,7 @@ Nightly encrypted, deduplicated backups by `/usr/local/sbin/homelees-backup.sh`
 
 | Repo | Location | Contents |
 | :--- | :--- | :--- |
-| Local | `/mnt/media/Backups/restic` (18 TB HDD) | `system`, `nextcloud`, `music` |
+| Local | `/mnt/media/Backups/restic` (18 TB HDD) | `system`, `nextcloud` |
 | Offsite | Google Drive (Google One) via rclone remote `gdrive:` → `homelees-restic/` | `system`, `nextcloud` |
 
 The offsite repo is used automatically once `rclone config` has created a
@@ -37,8 +37,7 @@ What is backed up (tags):
   `/home/backup/dumps`: consistent dumps of MariaDB (Nextcloud),
   MongoDB (Komodo) and an online-API copy of every SQLite DB.
 - `nextcloud` — `/mnt/media/Nextcloud/data` (previews/caches excluded).
-- `music` — `/home/navidrome/music` (local repo only).
-- Not backed up: Movies/TV/Downloads (re-downloadable), transcodes, caches.
+- Not backed up: Movies/TV/Music/Downloads (re-downloadable), transcodes, caches.
   Excludes: `/etc/homelees/backup-excludes.txt`.
 
 Retention: 7 daily, 4 weekly, 6 monthly per tag. Status of the last run:
