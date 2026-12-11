@@ -2,6 +2,13 @@
 
 [← back to overview](../README.md)
 
+## Retired Komodo and SABnzbd (2026-12-11)
+
+Komodo’s Docker volumes, private configuration, and backups under
+`/home/komodo` were retained, along with the last MongoDB dump in
+`/home/backup/dumps/komodo-mongo.archive.gz`. SABnzbd state remains at
+`/opt/stacks/downloads/config/sabnzbd`.
+
 ## Retired Seerr (2026-12-11)
 
 The Seerr request portal was removed. Its configuration and database remain at

@@ -59,7 +59,7 @@ Full layout on the 18TB disk:
 │   ├── ingest/   #   Shelfmark downloads -> CWA ingest (emptied after import)
 │   └── library/  #   Calibre library managed by CWA (served over OPDS)
 ├── Datasets/     # datasets / general storage (not a Jellyfin library)
-├── Downloads/    # qBittorrent / SABnzbd download area
+├── Downloads/    # qBittorrent download area
 ├── Grimmory/     # Retained library data from retired Grimmory service
 ├── Images/       # Jellyfin "Photos" library
 ├── Movies/       # Jellyfin "Movies" library

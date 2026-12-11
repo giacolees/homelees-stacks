@@ -48,12 +48,6 @@
     ├── .env                  # OPTIONAL, per-stack secrets — NEVER committed
     └── .env.example          # OPTIONAL, committed template with dummy values
 
-/opt/stacks/komodo       # Komodo (build/deploy web UI) - in this repo since 2026-11-22
-├── compose.yaml              # Komodo Core + Periphery + MongoDB (name: komodo)
-├── .env                      # Core/Periphery config + secrets (0600, gitignored)
-└── .env.example              # committed template
-/home/komodo/backups          # scheduled Komodo DB backups (SSD)
-
 /opt/dockge/                  # retired Dockge install (stopped, kept for rollback)
 ├── compose.yaml              # `docker compose up -d` here restores Dockge
 └── data/                     # old Dockge state (root:root, mode 0700)
@@ -71,8 +65,7 @@ LAN IP, domain and the NetBird name/IP live only in `/opt/stacks/site.env`
 (gitignored; template `site.env.example`). Compose files use `${LAN_IP}`, `${DOMAIN}`,
 `${NB_HOST}`, `${NB_IP}`; the Caddyfile `{$DOMAIN}`, Authelia
 `{{ env "DOMAIN" }}` and Homepage `{{HOMEPAGE_VAR_DOMAIN}}`. `host/site-env.sh` copies
-`site.env` into a managed block at the end of every `<stack>/.env` so both the CLI and
-Komodo interpolate them. After editing `site.env` (or adding a stack):
+`site.env` into a managed block at the end of every `<stack>/.env` for Compose interpolation. After editing `site.env` (or adding a stack):
 
 ```bash
 /opt/stacks/host/site-env.sh
@@ -87,13 +80,10 @@ cd /opt/stacks/<stack> && sudo docker compose up -d   # for each affected stack
 | `/opt/stacks/<app>`      | giacolees:giacolees | 2775 | created by the admin user                |
 | `/opt/dockge`            | giacolees:giacolees | 0755 | retired Dockge install                   |
 | `/opt/dockge/data`       | root:root      | 0700  | old Dockge secrets; root-only            |
-| `/opt/stacks/komodo` | giacolees:giacolees | 0755 | Komodo compose + config                  |
-| `.../komodo/.env` | giacolees:giacolees | 0600 | Komodo secrets; root-only-ish            |
 | `/var/run/docker.sock`   | root:docker    | 0660  | root-equivalent access                   |
 
-`/opt/stacks` uses a setgid bit and a **default ACL** so files created by root
-(for example when Komodo/Periphery writes files) remain editable by the
-`giacolees` user. If a stack somehow ends up root-owned:
+`/opt/stacks` uses a setgid bit and a **default ACL** so files created by root remain
+editable by the `giacolees` user. If a stack somehow ends up root-owned:
 
 ```bash
 sudo chown -R giacolees:giacolees /opt/stacks/<app>
@@ -225,8 +215,6 @@ sudo docker compose config
 sudo docker compose up -d
 ```
 
-Do not then deploy the same stack from both Dockge and Komodo.
-
 ## Git & credentials
 
 **GitHub mirror (private): `giacolees/homelees-stacks`** (since 2026-11-23).
@@ -241,7 +229,7 @@ Keep the repo private: it maps IPs, domain, VPN and firewall rules.
 
 `/opt/stacks` is a git repo. `.gitignore` excludes `.env`, key material, and
 common state directories. **Never commit credentials, tokens, `.env` files,
-private keys, or Komodo's `.env` / Dockge's `data/`.** Commit only
+private keys, or Dockge's `data/`.** Commit only
 compose files and `.env.example` templates with placeholder values.
 
 ```bash

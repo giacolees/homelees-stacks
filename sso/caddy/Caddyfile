@@ -78,11 +78,6 @@
 		import sso
 		reverse_proxy 127.0.0.1:6767
 	}
-	@sab host sab.{$DOMAIN}
-	handle @sab {
-		import sso
-		reverse_proxy 127.0.0.1:8081
-	}
 	@torrent host torrent.{$DOMAIN}
 	handle @torrent {
 		import sso
@@ -121,10 +116,6 @@
 	@subsonic host subsonic.{$DOMAIN}
 	handle @subsonic {
 		reverse_proxy 127.0.0.1:5275           # octo-fiesta (Subsonic apps)
-	}
-	@komodo host komodo.{$DOMAIN}
-	handle @komodo {
-		reverse_proxy 127.0.0.1:9120
 	}
 	@beszel host beszel.{$DOMAIN}
 	handle @beszel {

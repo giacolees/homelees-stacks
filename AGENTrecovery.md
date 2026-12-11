@@ -217,13 +217,13 @@ done
 
 ### 3. Start dependent stacks
 ```bash
-for s in octo-fiesta requests books homepage beszel telegram-bot; do
+for s in octo-fiesta books homepage beszel telegram-bot; do
     (cd "/opt/stacks/$s" && sudo docker compose up -d)
 done
 ```
 
-### 4. Restore Nextcloud (MariaDB) and Komodo (MongoDB)
-Database files in `/home/nextcloud/db` and Komodo's Mongo volume are **not** backed up raw — they are restored cleanly from `/home/backup/dumps/`:
+### 4. Restore Nextcloud (MariaDB)
+Restore Nextcloud’s database from the MariaDB dump in `/home/backup/dumps/`.
 
 - **Nextcloud:**
   ```bash
@@ -232,14 +232,6 @@ Database files in `/home/nextcloud/db` and Komodo's Mongo volume are **not** bac
   # Wait until nextcloud-db is healthy:
   until sudo docker inspect -f '{{.State.Health.Status}}' nextcloud-db 2>/dev/null | grep -q healthy; do sleep 2; done
   zcat /home/backup/dumps/nextcloud-mariadb.sql.gz | sudo docker exec -i nextcloud-db sh -c 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD"'
-  sudo docker compose up -d
-  ```
-- **Komodo:**
-  ```bash
-  cd /opt/stacks/komodo
-  sudo docker compose up -d mongo
-  sleep 5
-  sudo docker exec -i komodo-mongo-1 sh -c 'mongorestore --archive --gzip --drop -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < /home/backup/dumps/komodo-mongo.archive.gz
   sudo docker compose up -d
   ```
 
@@ -263,7 +255,7 @@ Database files in `/home/nextcloud/db` and Komodo's Mongo volume are **not** bac
    ```
 4. **Verify web endpoints:**
    - Apache portal: `http://<LAN_IP>/`
-   - Caddy + Authelia SSO: `https://home.<DOMAIN>` (confirm Authelia passkey/login works, and OIDC logins work on Nextcloud, Komodo, and Beszel).
+   - Caddy + Authelia SSO: `https://home.<DOMAIN>` (confirm Authelia passkey/login works, and OIDC logins work on Nextcloud and Beszel).
 5. **Clean up staging directory** (only after verifying everything works):
    ```bash
    sudo rm -rf /home/restore-staging

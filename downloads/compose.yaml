@@ -2,7 +2,7 @@
 #
 #        -> Prowlarr (indexers)
 #        -> Sonarr / Radarr (search + import)
-#        -> qBittorrent (torrents, behind Gluetun VPN) and SABnzbd (Usenet)
+#        -> qBittorrent (torrents, behind Gluetun VPN)
 #   Bazarr (subtitles)
 #
 # All config lives in ./config (gitignored). Media and downloads live on the
@@ -124,17 +124,6 @@ services:
       - /mnt/media/Books/ingest:/books
       - /mnt/media/Books/library:/calibre-library:ro
       - /home/books/cwa:/auth:ro
-
-  sabnzbd:
-    image: lscr.io/linuxserver/sabnzbd:5.1.3-ls273
-    container_name: sabnzbd
-    <<: *arr
-    ports:
-      - "${LAN_IP:?run host/site-env.sh}:8081:8080"
-      - "127.0.0.1:8081:8080"
-    volumes:
-      - ./config/sabnzbd:/config
-      - /mnt/media:/data
 
   # --- Indexer manager ---
   prowlarr:

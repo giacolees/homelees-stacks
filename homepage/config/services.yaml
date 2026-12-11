@@ -49,10 +49,6 @@
         icon: cockpit.png
         href: https://cockpit.{{HOMEPAGE_VAR_DOMAIN}}
         description: Server management
-    - Komodo:
-        icon: komodo.png
-        href: https://komodo.{{HOMEPAGE_VAR_DOMAIN}}
-        description: Containers & deploys
     - NetBird:
         icon: netbird.png
         href: https://app.netbird.io/peers
@@ -79,7 +75,3 @@
         icon: qbittorrent.png
         href: https://torrent.{{HOMEPAGE_VAR_DOMAIN}}
         description: Torrents (VPN)
-    - SABnzbd:
-        icon: sabnzbd.png
-        href: https://sab.{{HOMEPAGE_VAR_DOMAIN}}
-        description: Usenet

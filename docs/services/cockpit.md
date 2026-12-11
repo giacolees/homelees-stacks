@@ -43,4 +43,4 @@ sudo apt-get update && sudo apt-get install --only-upgrade cockpit
 Cockpit generates a self-signed certificate (`CN=homelees`, 1-year validity).
 For a trusted certificate, put Cockpit behind the existing Apache reverse proxy
 or install a real certificate. Note: Cockpit does **not** ship a Docker module
-in Debian; Docker Compose management is done with the CLI and Komodo.
+in Debian; Docker Compose management is done with the CLI.

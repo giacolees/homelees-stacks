@@ -14,9 +14,6 @@ services:
       - TZ=Europe/Rome
       # Domain of the https://<service>.<domain> links in services.yaml.
       - HOMEPAGE_VAR_DOMAIN=${DOMAIN}
-      # Komodo API key/secret for the Management widget. Kept out of git via .env.
-      - HOMEPAGE_VAR_KOMODO_KEY=${KOMODO_API_KEY}
-      - HOMEPAGE_VAR_KOMODO_SECRET=${KOMODO_API_SECRET}
       # Hosts allowed to load the dashboard (Next.js host check).
       - HOMEPAGE_ALLOWED_HOSTS=${LAN_IP}:3000,${NB_HOST}:3000,${NB_IP}:3000,home.${DOMAIN},localhost:3000,127.0.0.1:3000
     volumes:

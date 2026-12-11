@@ -7,7 +7,6 @@
 Media acquisition flow:
 
     Sonarr / Radarr -> qBittorrent (via Gluetun VPN)
-                    \-> SABnzbd (Usenet)
     Prowlarr -> FlareSolverr (Cloudflare / DDoS-GUARD bypass, internal only)
     Bazarr -> subtitles (movies/TV)
 
@@ -26,7 +25,6 @@ Media acquisition flow:
 | Radarr      | Movies automation         | 7878      | `radarr` |
 | Bazarr      | Subtitles                 | 6767      | `bazarr` |
 | qBittorrent | Torrents (behind Gluetun) | 8080      | `torrent` |
-| SABnzbd     | Usenet                    | 8081      | `sab` |
 | Shelfmark   | Ebook search & download (behind Gluetun) | 8084 | `shelfmark` |
 
 ### VPN (Gluetun) — required
@@ -41,14 +39,13 @@ sudo docker compose -f /opt/stacks/downloads/compose.yaml up -d
 ```
 
 Until then, `gluetun` and `qbittorrent` stay stopped; all other apps run.
-Deploying the `downloads` stack from Komodo will also try to start them.
 
 ### Folder mapping
 
 - Downloads: `/data/Downloads/...` = `/mnt/media/Downloads/...`
 - Sonarr root folder: `/data/TV Shows` = `/mnt/media/TV Shows`
 - Radarr root folder: `/data/Movies` = `/mnt/media/Movies`
-- Inside the stack, qBittorrent is at host `gluetun:8080`; SABnzbd at `sabnzbd:8080`.
+- Inside the stack, qBittorrent is at host `gluetun:8080`.
 
 ### One-time setup order
 
@@ -60,6 +57,5 @@ Deploying the `downloads` stack from Komodo will also try to start them.
 4. **Sonarr**: add root folder `/data/TV Shows`; add qBittorrent (host `gluetun`,
    port `8080`) as a download client.
 5. **Radarr**: root folder `/data/Movies`; add qBittorrent.
-6. **SABnzbd**: add your Usenet server; add it as a download client in Sonarr/Radarr.
-7. **Bazarr**: add languages + subtitle providers; connect Sonarr/Radarr.
-9. In Jellyfin, scan libraries so imported media appears.
+6. **Bazarr**: add languages + subtitle providers; connect Sonarr/Radarr.
+7. In Jellyfin, scan libraries so imported media appears.

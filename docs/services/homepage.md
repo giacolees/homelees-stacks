@@ -5,9 +5,7 @@
 ## Homepage (dashboard)
 
 One page listing every app — no need to remember IP:port. Config is YAML under
-`/opt/stacks/homepage/config` (tracked in git). Secrets are not stored there:
-the Komodo widget's API key/secret live in the gitignored
-`/opt/stacks/homepage/.env` and reach the container as `HOMEPAGE_VAR_KOMODO_*`.
+`/opt/stacks/homepage/config` (tracked in git).
 
 - URL (LAN): http://192.168.1.70:3000
 - URL (HTTPS, LAN + NetBird): https://home.homelees.party

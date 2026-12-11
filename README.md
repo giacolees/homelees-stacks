@@ -25,7 +25,7 @@
 
 Every app on **homelees** is a Docker Compose stack in this repo: one folder per app,
 pinned image versions, secrets kept in local `.env` files that never reach git.
-`docker compose` is the main interface and **[Komodo](docs/services/komodo.md)** is the web UI over the same files.
+`docker compose` is the main interface.
 Everything is reachable only from home or over the VPN. Nothing is exposed to the internet.
 
 ## ✨ Services
@@ -50,13 +50,12 @@ Everything is reachable only from home or over the VPN. Nothing is exposed to th
 <tr>
 <td align="center"><img src="docs/assets/icons/sonarr.png" width="40"> <img src="docs/assets/icons/radarr.png" width="40"><br><b><a href="docs/services/downloads.md">Sonarr · Radarr</a></b><br><sub>TV & movies · 🔐</sub></td>
 <td align="center"><img src="docs/assets/icons/prowlarr.png" width="40"> <img src="docs/assets/icons/bazarr.png" width="40"><br><b><a href="docs/services/downloads.md">Prowlarr · Bazarr</a></b><br><sub>Indexers & subtitles · 🔐</sub></td>
-<td align="center"><img src="docs/assets/icons/qbittorrent.png" width="40"> <img src="docs/assets/icons/sabnzbd.png" width="40"><br><b><a href="docs/services/downloads.md">qBittorrent · SABnzbd</a></b><br><sub>Download clients · 🔐</sub></td>
+<td align="center"><img src="docs/assets/icons/qbittorrent.png" width="40"><br><b><a href="docs/services/downloads.md">qBittorrent</a></b><br><sub>Download client · 🔐</sub></td>
 <td align="center"><img src="docs/assets/icons/gluetun.png" width="48"><br><b><a href="docs/services/downloads.md#vpn-gluetun--required">Gluetun</a></b><br><sub>VPN kill-switch</sub></td>
 </tr>
 <tr><th colspan="4" align="left">🛠️ Admin & monitoring</th></tr>
 <tr>
 <td align="center"><img src="docs/assets/icons/homepage.png" width="48"><br><b><a href="docs/services/homepage.md">Homepage</a></b><br><sub>Start page for everything · 🔐</sub></td>
-<td align="center"><img src="docs/assets/icons/komodo.png" width="48"><br><b><a href="docs/services/komodo.md">Komodo</a></b><br><sub>Manage the stacks · 🔐</sub></td>
 <td align="center"><img src="docs/assets/icons/beszel.png" width="48"><br><b><a href="docs/services/beszel.md">Beszel</a></b><br><sub>Host & container metrics · 🔐</sub></td>
 <td align="center"><img src="docs/assets/icons/cockpit.png" width="48"><br><b><a href="docs/services/cockpit.md">Cockpit</a></b><br><sub>Host admin · 🔑</sub></td>
 </tr>
@@ -111,7 +110,7 @@ flowchart LR
     ops -- alerts --> tg
 ```
 
-- **One login.** `https://<app>.homelees.party` goes through Caddy and Authelia (passkey or password + 2FA). Nextcloud, Komodo and Beszel use Authelia as their OIDC login. → [Remote access & SSO](docs/access.md)
+- **One login.** `https://<app>.homelees.party` goes through Caddy and Authelia (passkey or password + 2FA). Nextcloud and Beszel use Authelia as their OIDC login. → [Remote access & SSO](docs/access.md)
 - **Private by design.** The DNS record points to a private NetBird IP. Over NetBird only HTTPS is open, so the SSO can't be bypassed. No router ports are forwarded.
 - **Fast state, big media.** App databases live on the NVMe (`/home/<app>`). Media, downloads and Nextcloud files live on the 18 TB disk (`/mnt/media`). → [Storage](docs/storage.md)
 - **Watched.** A health check runs every 10 minutes, with a daily report, new-image alerts and backup status sent to Telegram. → [Monitoring](docs/monitoring.md)
@@ -141,7 +140,7 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 | 💾 | [Storage](docs/storage.md) | the 18 TB media disk and its folders |
 | 🗃️ | [Retired services & archive](docs/history.md) | what was removed and where its data went |
 
-**Per service:** [Homepage](docs/services/homepage.md) · [Komodo](docs/services/komodo.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
+**Per service:** [Homepage](docs/services/homepage.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
 
 ## 📂 Repository layout
 
@@ -155,6 +154,6 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 └── README.md              you are here
 ```
 
-Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `komodo` `navidrome` `nextcloud` `octo-fiesta` `sso` `telegram-bot`
+Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `navidrome` `nextcloud` `octo-fiesta` `sso` `telegram-bot`
 
 <sub>Icons from <a href="https://github.com/homarr-labs/dashboard-icons">dashboard-icons</a> and each project's own artwork; trademarks belong to their owners.</sub>

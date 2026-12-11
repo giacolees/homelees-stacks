@@ -5,9 +5,7 @@
 ## Backups
 
 Back up `/opt/stacks` (git remote or archive) and each app's data directory
-(e.g. `/DATA/<app>`). Komodo keeps its state in the `komodo` Mongo volume and
-writes scheduled backups under `/opt/stacks/komodobackups`; send both to
-encrypted storage. The retired Dockge state at `/opt/dockge/data` (admin hash +
+(e.g. `/DATA/<app>`). The retired Dockge state at `/opt/dockge/data` (admin hash +
 JWT secret) can be backed up on encrypted storage or deleted.
 
 ## Backups (restic)
@@ -36,8 +34,8 @@ What is backed up (tags):
   Shelfmark state), Jellyfin config
   (`/DATA/AppData/jellyfin`), `/etc`, `/usr/local/sbin`, `/var/www/html`,
   `/root/.config/homelees`, `/root/.config/rclone`, and
-  `/home/backup/dumps`: consistent dumps of MariaDB (Nextcloud),
-  MongoDB (Komodo) and an online-API copy of every SQLite DB.
+  `/home/backup/dumps`: MariaDB dumps (Nextcloud), online SQLite backups,
+  and the retained Komodo MongoDB dump.
 - Plaintext recovery guide: `/opt/stacks/AGENTrecovery.md` is also copied to
   `/mnt/media/Backups/AGENTrecovery.md` (unencrypted, next to the restic repo)
   so an agent or operator can read it before unlocking the backup.
@@ -58,7 +56,6 @@ sudo systemctl start homelees-backup.service       # run now
 sudo -E restic -r $R restore latest --tag system --include /home/beszel --target /home/backup/restore-test
 # Databases: restore the dump from /home/backup/dumps, e.g.
 #   zcat nextcloud-mariadb.sql.gz | docker exec -i nextcloud-db sh -c 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD"'
-#   docker exec -i komodo-mongo-1 sh -c 'mongorestore --archive --gzip --drop -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < komodo-mongo.archive.gz
 ```
 
 ## Monitoring, alerts & updates (2026-11-22)

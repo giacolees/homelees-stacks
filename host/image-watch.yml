@@ -12,9 +12,6 @@
 - name: lscr.io/linuxserver/prowlarr:2.6.5.5623-ls162
   watch_repo: true
   include_tags: ['^\d+\.\d+\.\d+\.\d+-ls\d+$']
-- name: lscr.io/linuxserver/sabnzbd:5.1.3-ls273
-  watch_repo: true
-  include_tags: ['^\d+\.\d+\.\d+-ls\d+$']
 - name: lscr.io/linuxserver/bazarr:v1.6.1-ls365
   watch_repo: true
   include_tags: ['^v\d+\.\d+\.\d+-ls\d+$']
@@ -57,15 +54,6 @@
 - name: redis:7.4.11-alpine
   watch_repo: true
   include_tags: ['^7\.4\.\d+-alpine$']
-- name: ghcr.io/moghtech/komodo-core:2.3.3
-  watch_repo: true
-  include_tags: ['^\d+\.\d+\.\d+$']
-- name: ghcr.io/moghtech/komodo-periphery:2.3.3
-  watch_repo: true
-  include_tags: ['^\d+\.\d+\.\d+$']
-- name: mongo:8.3.11
-  watch_repo: true
-  include_tags: ['^\d+\.\d+\.\d+$']
 - name: caddy:2.11.4-alpine
   watch_repo: true
   include_tags: ['^2\.\d+\.\d+-alpine$']

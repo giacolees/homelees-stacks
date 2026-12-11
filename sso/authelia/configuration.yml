@@ -93,18 +93,6 @@ identity_providers:
         access_token_signed_response_alg: none
         userinfo_signed_response_alg: none
         token_endpoint_auth_method: client_secret_post
-      - client_id: komodo
-        client_name: Komodo
-        client_secret: {{ secret "/secrets/oidc_komodo_digest" | msquote }}
-        public: false
-        authorization_policy: two_factor
-        claims_policy: homelees
-        redirect_uris: ['https://komodo.{{ env "DOMAIN" }}/auth/oidc/callback']
-        scopes: ['openid', 'profile', 'email']
-        response_types: ['code']
-        grant_types: ['authorization_code']
-        userinfo_signed_response_alg: none
-        token_endpoint_auth_method: client_secret_basic
       - client_id: beszel
         client_name: Beszel
         client_secret: {{ secret "/secrets/oidc_beszel_digest" | msquote }}
