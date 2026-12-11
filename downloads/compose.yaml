@@ -1,6 +1,5 @@
 # Media acquisition stack
 #
-#   Seerr (click to request; runs in its own `requests` stack)
 #        -> Prowlarr (indexers)
 #        -> Sonarr / Radarr (search + import)
 #        -> qBittorrent (torrents, behind Gluetun VPN) and SABnzbd (Usenet)

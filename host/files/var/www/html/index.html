@@ -530,14 +530,6 @@
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
 
-      <a class="row" href="#" data-port="5055">
-        <span class="ico"><img src="assets/icons/seerr.png" alt=""><span class="monogram" hidden>S</span></span>
-        <span class="row-title"><strong>Seerr</strong><small>Request movies &amp; shows</small></span>
-        <span class="tag">Media</span>
-        <span class="row-port">:5055</span>
-        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-      </a>
-
       <a class="row" href="#" data-port="6767">
         <span class="ico"><img src="assets/icons/bazarr.png" alt=""><span class="monogram" hidden>B</span></span>
         <span class="row-title"><strong>Bazarr</strong><small>Subtitles</small></span>
@@ -663,7 +655,7 @@
 
     <footer>
       <span>Homelees <span class="dot">•</span> Apache</span>
-      <span>16 services</span>
+      <span>15 services</span>
     </footer>
 
   </main>
@@ -675,7 +667,7 @@
     // Route every link to the same host the page was reached through.
     // Over NetBird only 443 (Caddy + Authelia SSO) is open, so use the HTTPS names
     // there; the LAN keeps the direct http://<host>:<port> links.
-    var SSO = {3000:'home', 8096:'jellyfin', 5055:'requests', 6767:'bazarr', 8989:'sonarr',
+    var SSO = {3000:'home', 8096:'jellyfin', 6767:'bazarr', 8989:'sonarr',
       7878:'radarr', 9696:'prowlarr', 8080:'torrent', 8081:'sab', 8084:'shelfmark', 8083:'books',
       4533:'music', 5275:'subsonic', 8082:'cloud', 9090:'cockpit', 9120:'komodo', 8090:'beszel'};
     var viaNetbird = /(^|\.)netbird\.cloud$|(^|\.)homelees\.party$|^10\.200\./.test(host);

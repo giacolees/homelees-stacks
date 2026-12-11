@@ -36,7 +36,6 @@ Everything is reachable only from home or over the VPN. Nothing is exposed to th
 <tr><th colspan="4" align="left">🎬 Media & music</th></tr>
 <tr>
 <td align="center" width="25%"><img src="docs/assets/icons/jellyfin.png" width="48"><br><b><a href="docs/services/jellyfin.md">Jellyfin</a></b><br><sub>Movies, TV, music · 👤</sub></td>
-<td align="center" width="25%"><img src="docs/assets/icons/seerr.png" width="48"><br><b><a href="docs/services/requests.md">Seerr</a></b><br><sub>Request movies & shows · 👤</sub></td>
 <td align="center" width="25%"><img src="docs/assets/icons/navidrome.png" width="48"><br><b><a href="docs/services/music.md">Navidrome</a></b><br><sub>Music streaming · 🔐</sub></td>
 <td align="center" width="25%"><img src="docs/assets/icons/navidrome.png" width="48"><br><b><a href="docs/services/music.md#octo-fiesta">Octo-Fiesta</a></b><br><sub>Subsonic proxy, fills gaps · 👤</sub></td>
 </tr>
@@ -142,7 +141,7 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 | 💾 | [Storage](docs/storage.md) | the 18 TB media disk and its folders |
 | 🗃️ | [Retired services & archive](docs/history.md) | what was removed and where its data went |
 
-**Per service:** [Homepage](docs/services/homepage.md) · [Komodo](docs/services/komodo.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Seerr](docs/services/requests.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
+**Per service:** [Homepage](docs/services/homepage.md) · [Komodo](docs/services/komodo.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
 
 ## 📂 Repository layout
 
@@ -156,6 +155,6 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 └── README.md              you are here
 ```
 
-Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `komodo` `navidrome` `nextcloud` `octo-fiesta` `requests` `sso` `telegram-bot`
+Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `komodo` `navidrome` `nextcloud` `octo-fiesta` `sso` `telegram-bot`
 
 <sub>Icons from <a href="https://github.com/homarr-labs/dashboard-icons">dashboard-icons</a> and each project's own artwork; trademarks belong to their owners.</sub>

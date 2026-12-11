@@ -198,7 +198,6 @@ If `LAN_IP`, `DOMAIN`, `NB_HOST`, or `NB_IP` changed:
 
 ### 1. Create required external Docker networks
 ```bash
-sudo docker network create media_net
 sudo docker network create arr-bot
 ```
 

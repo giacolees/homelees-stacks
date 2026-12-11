@@ -15,9 +15,6 @@
 │   ├── compose.yaml
 │   ├── .env                  # VPN credentials (gitignored)
 │   └── config/               # per-app state (gitignored)
-├── requests/                 # Seerr request UI (user-facing, own stack)
-│   ├── compose.yaml
-│   └── config/               # Seerr state (gitignored)
 ├── homepage/                 # dashboard (links to every app)
 │   ├── compose.yaml
 │   └── config/               # services.yaml, settings.yaml, widgets.yaml

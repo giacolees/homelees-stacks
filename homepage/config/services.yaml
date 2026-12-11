@@ -29,10 +29,6 @@
         icon: jellyfin.png
         href: https://jellyfin.{{HOMEPAGE_VAR_DOMAIN}}
         description: Movies, TV, music, books
-    - Seerr:
-        icon: seerr.png
-        href: https://requests.{{HOMEPAGE_VAR_DOMAIN}}
-        description: Request movies & shows
     - Bazarr:
         icon: bazarr.png
         href: https://bazarr.{{HOMEPAGE_VAR_DOMAIN}}

@@ -122,10 +122,6 @@
 	handle @subsonic {
 		reverse_proxy 127.0.0.1:5275           # octo-fiesta (Subsonic apps)
 	}
-	@requests host requests.{$DOMAIN}
-	handle @requests {
-		reverse_proxy 127.0.0.1:5055
-	}
 	@komodo host komodo.{$DOMAIN}
 	handle @komodo {
 		reverse_proxy 127.0.0.1:9120

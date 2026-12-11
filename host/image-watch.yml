@@ -30,9 +30,6 @@
 - name: ghcr.io/flaresolverr/flaresolverr:v3.5.2
   watch_repo: true
   include_tags: ['^v\d+\.\d+\.\d+$']
-- name: ghcr.io/seerr-team/seerr:v3.4.1
-  watch_repo: true
-  include_tags: ['^v\d+\.\d+\.\d+$']
 - name: ghcr.io/gethomepage/homepage:v2.4.0
   watch_repo: true
   include_tags: ['^v\d+\.\d+\.\d+$']

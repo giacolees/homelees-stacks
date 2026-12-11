@@ -2,6 +2,11 @@
 
 [← back to overview](../README.md)
 
+## Retired Seerr (2026-12-11)
+
+The Seerr request portal was removed. Its configuration and database remain at
+`/opt/stacks/requests/config/jellyseerr`.
+
 ## Retired: Ferdium Server — 2026-12-10
 
 Stack removed (`ferdium-server` container, `/opt/stacks/ferdium`, `/home/ferdium`, and backup paths in `homelees-backup.sh`).
