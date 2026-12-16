@@ -14,10 +14,14 @@ services:
       - TZ=Europe/Rome
       # Domain of the https://<service>.<domain> links in services.yaml.
       - HOMEPAGE_VAR_DOMAIN=${DOMAIN}
+      - HOMEPAGE_VAR_LAN_IP=${LAN_IP}
+      - HOMEPAGE_VAR_NB_HOST=${NB_HOST}
+      - HOMEPAGE_VAR_NB_IP=${NB_IP}
       # Hosts allowed to load the dashboard (Next.js host check).
       - HOMEPAGE_ALLOWED_HOSTS=${LAN_IP}:3000,${NB_HOST}:3000,${NB_IP}:3000,home.${DOMAIN},localhost:3000,127.0.0.1:3000
     volumes:
       - ./config:/app/config
+      - ./images/bliss.jpg:/app/public/images/bliss.jpg:ro
     ports:
       # LAN + loopback only; remote access via NetBird -> https://home.<domain>
       - "${LAN_IP:?run host/site-env.sh}:3000:3000"

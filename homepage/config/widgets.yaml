@@ -22,3 +22,7 @@
       dateStyle: long
       timeStyle: short
       hour12: false
+
+- greeting:
+    text_size: xs
+    text: "LAN {{HOMEPAGE_VAR_LAN_IP}} • NetBird {{HOMEPAGE_VAR_NB_IP}} ({{HOMEPAGE_VAR_NB_HOST}}) • *.{{HOMEPAGE_VAR_DOMAIN}}"

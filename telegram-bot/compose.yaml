@@ -1,7 +1,7 @@
-# homelees Telegram status bot (read-only) + Docker socket proxy.
-# Outbound only (Telegram long polling): no published ports, so no firewall /
-# VPN / landing-page entries. Alerts (push) are sent by host scripts via
-# /usr/local/sbin/tg-notify; this bot answers /status, /containers, ... queries.
+# homelees Telegram status & media bot + Docker socket proxy.
+# Outbound Telegram long polling + loopback-only Authelia unlock callback
+# (127.0.0.1:8787, reached only via Caddy https://bot-auth.<DOMAIN>).
+# Alerts (push) are sent by host scripts via /usr/local/sbin/tg-notify.
 name: telegram-bot
 
 services:
@@ -10,14 +10,25 @@ services:
     image: homelees/telegram-bot:1.0.0
     container_name: telegram-bot
     restart: unless-stopped
-    env_file: .env                     # TG_TOKEN, TG_CHAT_ID (0600, gitignored)
+    env_file: .env                     # TG_TOKEN, TG_CHAT_ID, TG_USER_MAP, BOT_AUTH_SECRET, RADARR/SONARR/SHELFMARK keys (0600, gitignored)
     environment:
       - TZ=Europe/Rome
       - DOCKER_API=http://socket-proxy:2375
       - STATUS_DIR=/status
+      - RADARR_URL=http://radarr:7878
+      - SONARR_URL=http://sonarr:8989
+      - SHELFMARK_URL=http://shelfmark-proxy:8084
+      - QBIT_URL=http://qbit-add-proxy:8080
+      - AUTH_LISTEN_PORT=8787
+      - AUTH_PUBLIC_URL=https://bot-auth.${DOMAIN:?run host/site-env.sh}/unlock
+      - AUTH_SESSION_TTL=900
+      - BOT_USERNAME=homelees_bot
+    ports:
+      # Loopback-only: Caddy (after Authelia 2FA forward_auth) proxies here.
+      - "127.0.0.1:8787:8787"
     volumes:
       - /var/lib/homelees-status:/status:ro
-    networks: [internal, egress]
+    networks: [internal, egress, arr-bot]
     depends_on: [socket-proxy]
     read_only: true
     tmpfs: [/tmp]
@@ -50,3 +61,5 @@ networks:
   internal:
     internal: true                     # no internet; only bot <-> proxy
   egress: {}                           # bot -> api.telegram.org
+  arr-bot:
+    external: true                     # shared ONLY with radarr, sonarr, shelfmark-proxy, and qbit-add-proxy

@@ -1,0 +1,284 @@
+"""Radarr & Sonarr async client for homelees Telegram bot.
+
+Least-privilege design:
+- Communicates only with http://radarr:7878 and http://sonarr:8989 over the
+  isolated arr-bot Docker bridge network.
+- Never issues DELETE calls or deleteFiles=true; cancelling a request only
+  unmonitors a newly added item.
+"""
+import os
+import re
+from typing import Any
+
+import httpx
+
+BAD_SOURCES = ("cam", "telesync", "workprint", "telecine", "ts", "hdcam", "hdts")
+
+
+class ArrError(Exception):
+    pass
+
+
+def fmt_size(num_bytes: int | float) -> str:
+    b = float(num_bytes or 0)
+    if b <= 0:
+        return "?"
+    if b >= 1e9:
+        return f"{b / 1e9:.1f} GB"
+    return f"{b / 1e6:.0f} MB"
+
+
+def _resolution(release: dict[str, Any]) -> int:
+    q = (release.get("quality") or {}).get("quality") or {}
+    res = int(q.get("resolution") or 0)
+    if res:
+        return res
+    text = f"{q.get('name', '')} {release.get('title', '')}"
+    for r in (2160, 1080, 720, 576, 480):
+        if f"{r}p" in text.lower():
+            return r
+    return 0
+
+
+def _source_rank(release: dict[str, Any]) -> int:
+    q = (release.get("quality") or {}).get("quality") or {}
+    name = f"{q.get('source', '')} {q.get('name', '')} {release.get('title', '')}".lower()
+    if any(re.search(rf"\b{b}\b", name) for b in BAD_SOURCES):
+        return 0
+    if "bluray" in name or "remux" in name:
+        return 3
+    if "web" in name:
+        return 2
+    return 1
+
+
+def _res_label(release: dict[str, Any]) -> str:
+    res = _resolution(release)
+    if res:
+        return f"{res}p"
+    qname = ((release.get("quality") or {}).get("quality") or {}).get("name")
+    return qname or "SD"
+
+
+def _lang_names(release: dict[str, Any]) -> list[str]:
+    return [l.get("name", "") for l in (release.get("languages") or []) if l.get("name")]
+
+
+def release_summary(release: dict[str, Any]) -> str:
+    langs = "/".join(_lang_names(release)) or "?"
+    res = _res_label(release)
+    seeds = release.get("seeders")
+    seed_s = f"{seeds}s" if seeds is not None else "nzb"
+    size_s = fmt_size(release.get("size", 0))
+    return f"{res} · {langs} · {seed_s} · {size_s}"
+
+
+def classify_releases(releases: list[dict[str, Any]], is_series: bool = False) -> dict[str, list[dict[str, Any]]]:
+    """Bucket non-rejected releases into Italian+1080p vs fallback tiers.
+
+    Buckets:
+      - italian_1080p : Italian audio + 1080p (auto-grab target)
+      - italian_other : Italian audio + non-1080p
+      - alt_1080p     : English (or Japanese for TV/Anime) + 1080p
+      - alt_other     : English (or Japanese for TV/Anime) + non-1080p
+    """
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "italian_1080p": [],
+        "italian_other": [],
+        "alt_1080p": [],
+        "alt_other": [],
+    }
+    for rel in releases:
+        if rel.get("rejected"):
+            continue
+        langs = {l.lower() for l in _lang_names(rel)}
+        res = _resolution(rel)
+        is_1080 = res == 1080
+        is_ita = "italian" in langs
+        is_eng = "english" in langs
+        is_jpn = "japanese" in langs
+
+        if is_ita:
+            buckets["italian_1080p" if is_1080 else "italian_other"].append(rel)
+        elif is_eng or (is_series and is_jpn):
+            buckets["alt_1080p" if is_1080 else "alt_other"].append(rel)
+
+    def sort_key(r: dict[str, Any]):
+        return (
+            _source_rank(r),
+            int(r.get("seeders") or 0),
+            int(r.get("customFormatScore") or 0),
+            -_resolution(r),
+        )
+
+    for k in buckets:
+        buckets[k].sort(key=sort_key, reverse=True)
+    return buckets
+
+
+def validate_magnet(text: str) -> str | None:
+    """Extract and validate a magnet:? URI containing a BitTorrent infohash."""
+    m = re.search(r"magnet:\?[^\s]+", text.strip(), re.IGNORECASE)
+    if not m:
+        return None
+    uri = m.group(0)
+    if not re.search(r"[?&]xt=urn:(btih:[a-fA-F0-9]{32,40}|btih:[a-zA-Z2-7]{32}|btmh:[a-fA-F0-9]+)", uri, re.IGNORECASE):
+        return None
+    return uri
+
+
+class MediaClient:
+    def __init__(self) -> None:
+        self.radarr_url = os.environ.get("RADARR_URL", "http://radarr:7878").rstrip("/")
+        self.radarr_key = os.environ.get("RADARR_API_KEY", "").strip()
+        self.sonarr_url = os.environ.get("SONARR_URL", "http://sonarr:8989").rstrip("/")
+        self.sonarr_key = os.environ.get("SONARR_API_KEY", "").strip()
+        self.qbit_url = os.environ.get("QBIT_URL", "http://qbit-add-proxy:8080").rstrip("/")
+        self.qbit_user = os.environ.get("QBITTORRENT_USER", "").strip()
+        self.qbit_pass = os.environ.get("QBITTORRENT_PASSWORD", "").strip()
+
+    @property
+    def radarr_ready(self) -> bool:
+        return bool(self.radarr_url and self.radarr_key)
+
+    @property
+    def sonarr_ready(self) -> bool:
+        return bool(self.sonarr_url and self.sonarr_key)
+
+    async def _req(
+        self, base: str, key: str, method: str, path: str, params=None, json_body=None, timeout: float = 20.0
+    ) -> Any:
+        if not key:
+            raise ArrError("API key not configured.")
+        url = f"{base}/api/v3/{path.lstrip('/')}"
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as c:
+                r = await c.request(method, url, headers={"X-Api-Key": key}, params=params, json=json_body)
+                if r.status_code >= 400:
+                    raise ArrError(f"{method} {path} failed ({r.status_code}): {r.text[:200]}")
+                return r.json() if r.content else None
+        except httpx.HTTPError as e:
+            raise ArrError(f"Connection error: {e}") from e
+
+    # ----------------------------------------------------------------- Radarr
+    async def lookup_movies(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
+        res = await self._req(self.radarr_url, self.radarr_key, "GET", "movie/lookup", params={"term": term})
+        return (res or [])[:limit]
+
+    async def ensure_movie(self, tmdb_id: int, profile_id: int = 1) -> tuple[dict[str, Any], bool]:
+        existing = await self._req(self.radarr_url, self.radarr_key, "GET", "movie", params={"tmdbId": tmdb_id})
+        if existing:
+            return existing[0], False
+        lookup = await self._req(
+            self.radarr_url, self.radarr_key, "GET", "movie/lookup/tmdb", params={"tmdbId": tmdb_id}
+        )
+        lookup["qualityProfileId"] = profile_id  # 1 = Any (1080p prioritized, allows all for fallback inspection)
+        lookup["rootFolderPath"] = "/data/Movies"
+        lookup["monitored"] = True
+        lookup["minimumAvailability"] = "released"
+        lookup["addOptions"] = {"searchForMovie": False}
+        added = await self._req(self.radarr_url, self.radarr_key, "POST", "movie", json_body=lookup)
+        return added, True
+
+    async def search_movie_releases(self, movie_id: int) -> list[dict[str, Any]]:
+        return await self._req(
+            self.radarr_url, self.radarr_key, "GET", "release", params={"movieId": movie_id}, timeout=60.0
+        ) or []
+
+    async def grab_movie_release(self, guid: str, indexer_id: int) -> Any:
+        return await self._req(
+            self.radarr_url,
+            self.radarr_key,
+            "POST",
+            "release",
+            json_body={"guid": guid, "indexerId": indexer_id},
+            timeout=30.0,
+        )
+
+    async def unmonitor_movie(self, movie_id: int) -> None:
+        m = await self._req(self.radarr_url, self.radarr_key, "GET", f"movie/{movie_id}")
+        m["monitored"] = False
+        await self._req(self.radarr_url, self.radarr_key, "PUT", f"movie/{movie_id}", json_body=m)
+
+    # ----------------------------------------------------------------- Sonarr
+    async def lookup_series(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
+        res = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series/lookup", params={"term": term})
+        return (res or [])[:limit]
+
+    async def ensure_series(
+        self, tvdb_id: int, series_type: str = "standard", profile_id: int = 1
+    ) -> tuple[dict[str, Any], bool]:
+        existing = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series", params={"tvdbId": tvdb_id})
+        if existing:
+            return existing[0], False
+        lookup_list = await self._req(
+            self.sonarr_url, self.sonarr_key, "GET", "series/lookup", params={"term": f"tvdb:{tvdb_id}"}
+        )
+        if not lookup_list:
+            raise ArrError(f"Series tvdb:{tvdb_id} not found.")
+        payload = lookup_list[0]
+        payload["qualityProfileId"] = profile_id  # 1 = Any (allows all resolutions for fallback inspection)
+        payload["rootFolderPath"] = "/data/TV Shows"
+        payload["seriesType"] = series_type
+        payload["monitored"] = True
+        payload["seasonFolder"] = True
+        payload["addOptions"] = {"searchForMissingEpisodes": False}
+        added = await self._req(self.sonarr_url, self.sonarr_key, "POST", "series", json_body=payload)
+        return added, True
+
+    async def probe_series_releases(self, series_id: int) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        eps = await self._req(self.sonarr_url, self.sonarr_key, "GET", "episode", params={"seriesId": series_id}) or []
+        regular = [e for e in eps if e.get("seasonNumber", 0) >= 1]
+        regular.sort(key=lambda e: (e.get("seasonNumber", 0), e.get("episodeNumber", 0)))
+        if not regular:
+            return None, []
+        ep = regular[0]
+        rels = await self._req(
+            self.sonarr_url, self.sonarr_key, "GET", "release", params={"episodeId": ep["id"]}, timeout=60.0
+        ) or []
+        return ep, rels
+
+    async def grab_series_release(self, guid: str, indexer_id: int) -> Any:
+        return await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "POST",
+            "release",
+            json_body={"guid": guid, "indexerId": indexer_id},
+            timeout=30.0,
+        )
+
+    async def trigger_series_search(self, series_id: int, season_number: int | None = None) -> Any:
+        if season_number is not None:
+            body = {"name": "SeasonSearch", "seriesId": series_id, "seasonNumber": season_number}
+        else:
+            body = {"name": "SeriesSearch", "seriesId": series_id}
+        return await self._req(self.sonarr_url, self.sonarr_key, "POST", "command", json_body=body)
+
+    async def unmonitor_series(self, series_id: int) -> None:
+        s = await self._req(self.sonarr_url, self.sonarr_key, "GET", f"series/{series_id}")
+        s["monitored"] = False
+        await self._req(self.sonarr_url, self.sonarr_key, "PUT", f"series/{series_id}", json_body=s)
+
+    # ------------------------------------------------- qBittorrent (add-only)
+    async def add_magnet(self, magnet_uri: str, category: str) -> None:
+        if not self.qbit_url or not self.qbit_user or not self.qbit_pass:
+            raise ArrError("qBittorrent add-only proxy is not configured.")
+        if category not in ("movies", "tv"):
+            raise ArrError(f"Unsupported category: {category}")
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as c:
+                r = await c.post(
+                    f"{self.qbit_url}/api/v2/auth/login",
+                    data={"username": self.qbit_user, "password": self.qbit_pass},
+                )
+                if r.status_code not in (200, 204) or r.text.strip() == "Fails.":
+                    raise ArrError(f"qBittorrent login failed ({r.status_code}).")
+                r2 = await c.post(
+                    f"{self.qbit_url}/api/v2/torrents/add",
+                    data={"urls": magnet_uri, "category": category},
+                )
+                if r2.status_code not in (200, 204) or r2.text.strip().lower().startswith("fails"):
+                    raise ArrError(f"qBittorrent rejected magnet ({r2.status_code}): {r2.text[:120]}")
+        except httpx.HTTPError as e:
+            raise ArrError(f"qBittorrent connection error: {e}") from e

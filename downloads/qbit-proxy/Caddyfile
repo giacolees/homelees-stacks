@@ -1,0 +1,23 @@
+{
+	admin off
+	auto_https off
+}
+
+# Add-only proxy from arr-bot (telegram-bot) to qBittorrent (gluetun:8080).
+# Only login and adding a magnet/torrent are allowed; delete, prefs, list, etc. return 403.
+:8080 {
+	@allowed {
+		method POST
+		path /api/v2/auth/login /api/v2/torrents/add
+	}
+	handle @allowed {
+		reverse_proxy http://gluetun:8080 {
+			header_up Host gluetun:8080
+			header_up -Origin
+			header_up -Referer
+		}
+	}
+	handle {
+		respond "Forbidden" 403
+	}
+}
