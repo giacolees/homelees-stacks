@@ -10,6 +10,12 @@ Adopted from the orphaned CasaOS container into a managed stack.
 - Image: `linuxserver/jellyfin:12.1ubu2604-ls50` (version-pinned)
 - Config: `/DATA/AppData/jellyfin/config` (outside git)
 - Media: `/mnt/media` (the 18TB disk) mounted into the container at `/media`
+- Hardware transcoding: AMD Vega 8 iGPU (Ryzen 5 3500U, VCN 1.0) via VA-API
+  (`/dev/dri/renderD128`, host `render` GID `105` in `group_add`). Configured
+  in `/DATA/AppData/jellyfin/config/encoding.xml` with `vaapi` and hardware
+  decode for `h264`, `hevc` (incl. 10-bit), `mpeg2video`, `vc1`, and `vp9`
+  (incl. 10-bit). Leave `av1` unchecked (unsupported on VCN 1.0).
+  Backup before change: `encoding.xml.bak-pre-vaapi`.
 - Secret: `/opt/stacks/jellyfin/.env` (`OPENAI_API_KEY`, gitignored, mode 0600)
 - Ports: bound to `192.168.1.70` + `127.0.0.1` only; DLNA on the LAN address.
   Remote access is via NetBird -> `https://jellyfin.homelees.party` (Caddy -> `127.0.0.1:8096`).

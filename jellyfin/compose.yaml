@@ -17,6 +17,12 @@ services:
     image: linuxserver/jellyfin:12.1ubu2604-ls50
     container_name: jellyfin
     restart: unless-stopped
+    # Expose AMD Vega iGPU render node for VA-API hardware transcoding (unprivileged).
+    # GID 105 is the host 'render' group owning /dev/dri/renderD128.
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "105"
     environment:
       - PUID=1000
       - PGID=1000
