@@ -48,3 +48,5 @@
 /etc/systemd/system/cockpit.socket.d/listen.conf
 /etc/systemd/system/cockpit-firewall.service
 /usr/local/sbin/cockpit-firewall.sh
+/usr/local/sbin/homelees-igpu-status
+/etc/systemd/system/homelees-igpu-status.service

@@ -22,6 +22,9 @@ services:
     volumes:
       - ./config:/app/config
       - ./images/bliss.jpg:/app/public/images/bliss.jpg:ro
+      # Live AMD Vega iGPU metrics written in-place by homelees-igpu-status.service
+      # (uses radeontop + sysfs + amdgpu_pm_info to avoid kernel 6.1's stuck 100% gpu_busy_percent).
+      - /home/homepage/igpu.json:/app/public/igpu.json:ro
     ports:
       # LAN + loopback only; remote access via NetBird -> https://home.<domain>
       - "${LAN_IP:?run host/site-env.sh}:3000:3000"

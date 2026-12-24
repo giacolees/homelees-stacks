@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Write live AMD Vega iGPU metrics for the Homepage top bar.
+
+Works around the Raven/Picasso (Ryzen 5 3500U) kernel 6.1 amdgpu quirk where
+/sys/class/drm/card0/device/gpu_busy_percent gets stuck at 100% while idle:
+- gfx_pct comes from radeontop (actual GRBM_STATUS 3D/GFX engine busy %).
+- vcn_active comes from /sys/kernel/debug/dri/0/amdgpu_pm_info (VCN: Enabled/Disabled).
+- vram_*, gtt_*, temp_c, sclk_mhz come directly from kernel sysfs.
+Updates the target file in-place so a Docker single-file bind mount stays valid.
+"""
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+OUT = Path("/home/homepage/igpu.json")
+DEV = Path("/sys/class/drm/card0/device")
+PM_INFO = Path("/sys/kernel/debug/dri/0/amdgpu_pm_info")
+INTERVAL = 5
+
+GPU_RE = re.compile(r"\bgpu\s+([0-9.]+)%")
+MCLK_RE = re.compile(r"\bmclk\s+[0-9.]+%\s+([0-9.]+)ghz")
+
+
+def read_int(path: Path) -> int:
+    try:
+        return int(path.read_text().strip())
+    except OSError:
+        return 0
+
+
+def find_hwmon() -> Path | None:
+    hw = DEV / "hwmon"
+    if not hw.is_dir():
+        return None
+    for d in sorted(hw.iterdir()):
+        if (d / "temp1_input").is_file():
+            return d
+    return None
+
+
+def sample_gfx() -> float | None:
+    try:
+        out = subprocess.check_output(
+            ["/usr/bin/radeontop", "-d", "-", "-l", "1", "-t", "5"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        m = GPU_RE.search(out)
+        if m:
+            return round(float(m.group(1)), 1)
+    except Exception:
+        pass
+    return None
+
+
+def read_vcn() -> bool | None:
+    try:
+        txt = PM_INFO.read_text()
+        if "VCN: Enabled" in txt:
+            return True
+        if "VCN: Disabled" in txt:
+            return False
+    except OSError:
+        pass
+    return None
+
+
+def write_inplace(payload: dict) -> None:
+    data = json.dumps(payload, separators=(",", ":"))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    # Write in-place so Docker single-file bind mount keeps seeing updates.
+    mode = "r+" if OUT.exists() else "w"
+    with open(OUT, mode, encoding="utf-8") as f:
+        f.seek(0)
+        f.write(data)
+        f.truncate()
+        f.flush()
+    os.chmod(OUT, 0o644)
+
+
+def main() -> None:
+    while True:
+        t0 = time.monotonic()
+        hw = find_hwmon()
+        vram_used = read_int(DEV / "mem_info_vram_used")
+        vram_total = read_int(DEV / "mem_info_vram_total")
+        gtt_used = read_int(DEV / "mem_info_gtt_used")
+        gtt_total = read_int(DEV / "mem_info_gtt_total")
+        temp_mc = read_int(hw / "temp1_input") if hw else 0
+        sclk_hz = read_int(hw / "freq1_input") if hw else 0
+        gfx_pct = sample_gfx()
+        vcn = read_vcn()
+
+        payload = {
+            "ts": int(time.time()),
+            "gfx_pct": gfx_pct,
+            "vcn_active": vcn,
+            "vram_used_mib": round(vram_used / 1048576, 1),
+            "vram_total_mib": round(vram_total / 1048576, 1),
+            "vram_pct": round((vram_used / vram_total) * 100, 1) if vram_total else None,
+            "gtt_used_mib": round(gtt_used / 1048576, 1),
+            "gtt_total_mib": round(gtt_total / 1048576, 1),
+            "temp_c": round(temp_mc / 1000, 1) if temp_mc else None,
+            "sclk_mhz": round(sclk_hz / 1_000_000) if sclk_hz else None,
+        }
+        try:
+            write_inplace(payload)
+        except OSError:
+            pass
+
+        elapsed = time.monotonic() - t0
+        time.sleep(max(1.0, INTERVAL - elapsed))
+
+
+if __name__ == "__main__":
+    main()
