@@ -16,7 +16,7 @@ layout:
     columns: 2
   Management:
     style: row
-    columns: 3
+    columns: 4
   Downloads:
     style: row
     columns: 4
