@@ -1,0 +1,36 @@
+name: featherforge
+
+services:
+  featherforge:
+    build:
+      context: /home/featherforge/src
+      dockerfile: /opt/stacks/featherforge/Dockerfile
+      additional_contexts:
+        stack: /opt/stacks/featherforge
+    image: local/featherforge:0.1.6-pob
+    container_name: featherforge
+    restart: unless-stopped
+    user: "1000:1000"
+    stdin_open: true
+    tty: true
+    stop_grace_period: 90s
+    mem_limit: 5g
+    environment:
+      - TZ=Europe/Rome
+      - MC_PACK=${MC_PACK:-project-oneblock}
+      - MC_PROFILE=${MC_PROFILE:-balanced}
+      - MC_MIN_RAM=${MC_MIN_RAM:-1G}
+      - MC_MAX_RAM=${MC_MAX_RAM:-3584M}
+      - MC_ZLIB_LEVEL=${MC_ZLIB_LEVEL:-6}
+      - MC_IDLE_DELAY=${MC_IDLE_DELAY:-60}
+      - MC_ZGC=${MC_ZGC:-false}
+      - MC_PARALLEL_FEATURES=${MC_PARALLEL_FEATURES:-false}
+    ports:
+      # LAN + loopback (NetBird direct forward handled via host/netbird-direct.txt)
+      - "${LAN_IP:?run host/site-env.sh}:25565:25565"
+      - "127.0.0.1:25565:25565"
+    volumes:
+      - /home/featherforge/server:/data/server
+      - /home/featherforge/downloads:/data/downloads:ro
+      - /home/featherforge/bench:/app/.bench
+      - /home/featherforge/telemetry:/data/telemetry

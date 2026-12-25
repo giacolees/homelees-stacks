@@ -53,6 +53,10 @@ Everything is reachable only from home or over the VPN. Nothing is exposed to th
 <td align="center"><img src="docs/assets/icons/qbittorrent.png" width="40"><br><b><a href="docs/services/downloads.md">qBittorrent</a></b><br><sub>Download client · 🔐</sub></td>
 <td align="center"><img src="docs/assets/icons/gluetun.png" width="48"><br><b><a href="docs/services/downloads.md#vpn-gluetun--required">Gluetun</a></b><br><sub>VPN kill-switch</sub></td>
 </tr>
+<tr><th colspan="4" align="left">🎮 Games</th></tr>
+<tr>
+<td align="center"><br><b><a href="docs/services/featherforge.md">Featherforge</a></b><br><sub>Minecraft · Project OneBlock 0.1.6 · 👤</sub></td>
+</tr>
 <tr><th colspan="4" align="left">🛠️ Admin & monitoring</th></tr>
 <tr>
 <td align="center"><img src="docs/assets/icons/homepage.png" width="48"><br><b><a href="docs/services/homepage.md">Homepage</a></b><br><sub>Start page for everything · 🔐</sub></td>
@@ -140,7 +144,7 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 | 💾 | [Storage](docs/storage.md) | the 18 TB media disk and its folders |
 | 🗃️ | [Retired services & archive](docs/history.md) | what was removed and where its data went |
 
-**Per service:** [Homepage](docs/services/homepage.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md)
+**Per service:** [Homepage](docs/services/homepage.md) · [Cockpit](docs/services/cockpit.md) · [Jellyfin](docs/services/jellyfin.md) · [Downloads](docs/services/downloads.md) · [Nextcloud](docs/services/nextcloud.md) · [Beszel](docs/services/beszel.md) · [Music](docs/services/music.md) · [Books](docs/services/books.md) · [Featherforge](docs/services/featherforge.md)
 
 ## 📂 Repository layout
 
@@ -154,6 +158,6 @@ Docker always needs `sudo`; the admin user is deliberately not in the `docker` g
 └── README.md              you are here
 ```
 
-Stacks: `beszel` `books` `downloads` `homepage` `jellyfin` `navidrome` `nextcloud` `octo-fiesta` `sso` `telegram-bot`
+Stacks: `beszel` `books` `downloads` `featherforge` `homepage` `jellyfin` `navidrome` `nextcloud` `octo-fiesta` `sso` `telegram-bot`
 
 <sub>Icons from <a href="https://github.com/homarr-labs/dashboard-icons">dashboard-icons</a> and each project's own artwork; trademarks belong to their owners.</sub>

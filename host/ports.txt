@@ -21,3 +21,4 @@
 8989  docker  sonarr
 9090  host    cockpit
 9696  docker  prowlarr
+25565  docker  featherforge (minecraft)

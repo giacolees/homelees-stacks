@@ -75,3 +75,12 @@
 - name: ghcr.io/calibrain/shelfmark:v1.7.0
   watch_repo: true
   include_tags: ['^v\d+\.\d+\.\d+$']
+- name: eclipse-temurin:21.0.7_6-jdk-noble    # featherforge runtime (rebuild: compose build --pull)
+  watch_repo: true
+  include_tags: ["^21\\.\\d+\\.\\d+_\\d+-jdk-noble$"]
+- name: rust:1.86.0-bookworm                  # featherforge native builder
+  watch_repo: true
+  include_tags: ["^1\\.\\d+\\.\\d+-bookworm$"]
+- name: ghcr.io/astral-sh/uv:0.6.14           # featherforge uv binary
+  watch_repo: true
+  include_tags: ["^0\\.\\d+\\.\\d+$"]

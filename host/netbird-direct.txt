@@ -4,3 +4,4 @@
 # Add a port here only for a native client that cannot use the HTTPS name.
 #   <port>  <reason>
 # After editing: sudo /usr/local/sbin/netbird-remote-access.sh
+25565  minecraft native client (featherforge)
