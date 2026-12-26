@@ -823,6 +823,34 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any], user_q
     await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
+def _format_release_banner(stats: dict[str, Any]) -> str:
+    ri = stats.get("release_info") or {}
+    ita = ri.get("ita_dub") or ""
+    eng = ri.get("eng_dub") or ""
+    note = (ri.get("release_note") or "").strip()
+    if not (ita or eng or note):
+        return ""
+    ita_map = {
+        "yes": "✅ Yes",
+        "sub_only": "📝 SUB-only (no dub)",
+        "no": "❌ No dub",
+        "unreleased": "⏳ Not released yet",
+        "unknown": "❓ Unknown",
+    }
+    eng_map = {"yes": "✅ Yes", "no": "❌ No", "unknown": "❓ Unknown"}
+    parts = []
+    if ita and ita != "unknown":
+        parts.append(f"🇮🇹 ITA dub: <b>{ita_map.get(ita, ita)}</b>")
+    if eng and eng != "unknown":
+        parts.append(f"🇬🇧 ENG audio: <b>{eng_map.get(eng, eng)}</b>")
+    out = []
+    if parts:
+        out.append("ℹ️ " + " · ".join(parts))
+    if note:
+        out.append(f"<i>{html.escape(note)}</i>")
+    return "\n".join(out) + "\n" if out else ""
+
+
 def _render_smart_results(
     fid: str,
     flow: dict[str, Any],
@@ -836,13 +864,15 @@ def _render_smart_results(
     if flow.get("fallback_text") and flow.get("fallback_markup"):
         nav_row.append(InlineKeyboardButton("⬅️ Back", callback_data=f"dl:smartback:{fid}"))
     nav_row.append(InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"))
+    banner = _format_release_banner(stats)
 
     if not results:
         rows = [nav_row, [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")]]
         text = (
-            f"❌ <b>Smart ITA</b> found no Italian or MULTi candidates for <b>{html.escape(title)}</b> "
+            f"❌ <b>Smart ITA</b> found no candidates for <b>{html.escape(title)}</b> "
             f"<i>(checked {stats.get('unique_count', 0)} unique releases)</i>.\n\n"
-            f"You can go back, paste a magnet link, or cancel:"
+            + (f"{banner}\n" if banner else "")
+            + "You can go back, paste a magnet link, or cancel:"
         )
         return text, InlineKeyboardMarkup(rows)
 
@@ -856,8 +886,11 @@ def _render_smart_results(
     aka = f" / <i>{html.escape(ita_t)}</i>" if ita_t and ita_t.lower() != title.lower() else ""
 
     lines = [
-        f"🔎 <b>Smart ITA ({mode_tag}) — {html.escape(title)}</b>{aka}\n"
+        f"🔎 <b>Smart ITA ({mode_tag}) — {html.escape(title)}</b>{aka}",
     ]
+    if banner:
+        lines.append(banner.rstrip())
+    lines.append("")
     rows: list[list[InlineKeyboardButton]] = []
     for idx, sr in enumerate(results):
         num = idx + 1

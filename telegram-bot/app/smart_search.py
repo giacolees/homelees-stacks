@@ -510,7 +510,7 @@ class AgyRankerClient:
                 "original_language": original_language,
                 "studio": studio,
             },
-            timeout=32.0,
+            timeout=45.0,
         )
 
     async def rank(
@@ -666,17 +666,25 @@ class SmartSearchClient:
                 else:
                     raw.extend(item)
 
-            # Extract any new Italian/transliterated queries discovered by agy
+            # Extract Italian/alternate queries & ITA/ENG dub availability from agy
             ai_extra_queries: list[str] = []
+            release_info: dict[str, str] = {}
             if isinstance(plan, dict):
                 italian_title = (plan.get("italian_title") or "").strip()
                 alt_titles = [t for t in (plan.get("alt_titles") or []) if isinstance(t, str) and t.strip()]
+                release_info = {
+                    "ita_dub": (plan.get("ita_dub") or "unknown").strip(),
+                    "eng_dub": (plan.get("eng_dub") or "unknown").strip(),
+                    "release_note": (plan.get("release_note") or "").strip(),
+                }
                 for q in (plan.get("queries") or []):
                     nq = normalize(q)
                     if nq and nq not in seen_norm:
                         seen_norm.add(nq)
                         ai_extra_queries.append(q.strip())
                 ai_extra_queries = ai_extra_queries[:2]
+
+            ita_dub_absent = release_info.get("ita_dub") in ("no", "sub_only", "unreleased")
 
             if ai_extra_queries:
                 if on_status is not None:
@@ -725,7 +733,7 @@ class SmartSearchClient:
             ]
 
             expanded = bool(ai_extra_queries)
-            if len(good_confirmed) < 3:
+            if len(good_confirmed) < 3 and not ita_dub_absent:
                 wave2 = build_wave2_queries(kind, title, user_query, seen=seen_norm)
                 if wave2:
                     expanded = True
@@ -742,8 +750,8 @@ class SmartSearchClient:
                             raw.extend(item)
                     deduped, scored = _score_all(allow_orig=False)
 
-            # If no confirmed Italian releases exist, allow original-audio matches as fallback
-            if not any(s.tier == "confirmed" for s in scored):
+            # If no confirmed Italian releases exist (or AI confirmed no ITA dub), allow original-audio matches as fallback
+            if ita_dub_absent or not any(s.tier == "confirmed" for s in scored):
                 deduped, scored = _score_all(allow_orig=True)
 
         if not raw and errors:
@@ -796,6 +804,7 @@ class SmartSearchClient:
                         "expanded": expanded,
                         "ai_used": True,
                         "italian_title": italian_title,
+                        "release_info": release_info,
                     }
 
         non_traps = [s for s in pool if s.tier != "trap"]
@@ -809,6 +818,7 @@ class SmartSearchClient:
             "expanded": expanded,
             "ai_used": ai_used,
             "italian_title": italian_title,
+            "release_info": release_info,
         }
 
     async def verify_candidates(
