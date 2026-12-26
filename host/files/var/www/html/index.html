@@ -618,6 +618,14 @@
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
 
+      <a class="row" href="#" data-port="8085">
+        <span class="ico"><img src="assets/icons/minecraft.png" alt=""><span class="monogram" hidden>M</span></span>
+        <span class="row-title"><strong>Featherforge</strong><small>Minecraft server manager (Project OneBlock)</small></span>
+        <span class="tag">Games</span>
+        <span class="row-port">:8085</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </a>
+
       <a class="row" href="#" data-port="9090">
         <span class="ico"><img src="assets/icons/cockpit.png" alt=""><span class="monogram" hidden>C</span></span>
         <span class="row-title"><strong>Cockpit</strong><small>Server management</small></span>
@@ -639,7 +647,7 @@
 
     <footer>
       <span>Homelees <span class="dot">•</span> Apache</span>
-      <span>13 services</span>
+      <span>14 services</span>
     </footer>
 
   </main>
@@ -653,7 +661,7 @@
     // there; the LAN keeps the direct http://<host>:<port> links.
     var SSO = {3000:'home', 8096:'jellyfin', 6767:'bazarr', 8989:'sonarr',
       7878:'radarr', 9696:'prowlarr', 8080:'torrent', 8084:'shelfmark', 8083:'books',
-      4533:'music', 5275:'subsonic', 8082:'cloud', 9090:'cockpit', 8090:'beszel'};
+      4533:'music', 5275:'subsonic', 8082:'cloud', 8085:'mc', 9090:'cockpit', 8090:'beszel'};
     var viaNetbird = /(^|\.)netbird\.cloud$|(^|\.)homelees\.party$|^10\.200\./.test(host);
     document.querySelectorAll('a[data-port]').forEach(function (link) {
       var port = link.getAttribute('data-port');

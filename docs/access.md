@@ -69,6 +69,7 @@ On the LAN every service also answers on `http://192.168.1.70:<port>`
 | `shelfmark` | Shelfmark | SSO + Shelfmark login (CWA accounts) |
 | `books` | Calibre-Web-Automated | SSO; `/opds`, `/kosync` bypassed (CWA basic auth, e-readers) |
 | `cockpit` | Cockpit | SSO + Cockpit login |
+| `mc` | Featherforge Panel (`127.0.0.1:8085`) | SSO (2FA) |
 | `music` | Navidrome | SSO: trusts `Remote-User` from Caddy only (`ND_REVERSEPROXYWHITELIST=172.25.0.1/32`); `/rest`, `/share`, `/ping` bypassed (Subsonic apps keep their own auth) |
 | `jellyfin` `cloud` `subsonic` `beszel` | apps with their own login / native clients | app login (OIDC next) |
 

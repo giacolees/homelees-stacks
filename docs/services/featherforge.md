@@ -8,6 +8,7 @@ Dedicated Minecraft **1.21.1** (NeoForge `21.1.268`) server running **Project On
 
 * **LAN:** `192.168.1.70:25565`
 * **NetBird:** `homelees.netbird.cloud:25565` (`10.200.82.85:25565`, forwarded directly via `netbird-forward@25565.service`)
+* **Management GUI:** `https://mc.homelees.party` / `http://192.168.1.70:8085` (see [Featherforge Panel](mc-panel.md))
 * **Client pack:** Project OneBlock `0.1.6-BETA` (CurseForge Project ID `1850752`, NeoForge `21.1.268`, Minecraft `1.21.1`)
 
 ## Storage & Telemetry

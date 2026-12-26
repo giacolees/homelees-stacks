@@ -20,6 +20,9 @@ layout:
   Downloads:
     style: row
     columns: 4
+  Games:
+    style: row
+    columns: 1
   Files:
     style: column
   Photos:

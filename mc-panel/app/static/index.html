@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1116">
+  <title>Featherforge — Minecraft Manager</title>
+  <link rel="icon" type="image/png" href="/static/icon.png">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/static/icon.png" alt="Featherforge" class="brand-icon">
+        <div class="brand-text">
+          <div class="brand-title">Featherforge <span class="brand-pack" id="hdr-pack">Project OneBlock</span></div>
+          <div class="brand-sub">
+            <span class="addr-chip" data-copy="192.168.1.70:25565" id="chip-lan" title="Copy LAN address">LAN: 192.168.1.70:25565</span>
+            <span class="addr-chip" data-copy="homelees.netbird.cloud:25565" id="chip-nb" title="Copy NetBird address">NetBird: homelees.netbird.cloud:25565</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="status-pill unknown" id="hdr-status">
+          <span class="dot"></span>
+          <span id="hdr-status-text">Checking…</span>
+        </span>
+        <div class="power-group">
+          <button class="btn btn-sm btn-emerald" id="btn-start" type="button" hidden>Start</button>
+          <button class="btn btn-sm btn-ghost" id="btn-restart" type="button">Restart</button>
+          <button class="btn btn-sm btn-danger-ghost" id="btn-stop" type="button">Stop</button>
+        </div>
+        <button class="btn btn-sm btn-icon" id="btn-theme" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <svg id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab active" data-tab="overview" role="tab" aria-selected="true" type="button">Overview</button>
+      <button class="tab" data-tab="console" role="tab" aria-selected="false" type="button">Console</button>
+      <button class="tab" data-tab="players" role="tab" aria-selected="false" type="button">Players <span class="tab-badge" id="tab-players-badge">0</span></button>
+      <button class="tab" data-tab="backups" role="tab" aria-selected="false" type="button">Backups</button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false" type="button">Settings</button>
+      <button class="tab" data-tab="mods" role="tab" aria-selected="false" type="button">Mods <span class="tab-badge" id="tab-mods-badge">0</span></button>
+    </nav>
+
+    <!-- Main Views -->
+    <main class="content">
+      <!-- OVERVIEW -->
+      <section class="panel active" id="panel-overview" role="tabpanel">
+        <div class="kpi-grid">
+          <div class="card kpi">
+            <div class="kpi-label">Server State</div>
+            <div class="kpi-value" id="kpi-state">—</div>
+            <div class="kpi-meta" id="kpi-uptime">Uptime: —</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">Players Online</div>
+            <div class="kpi-value" id="kpi-players">—</div>
+            <div class="kpi-meta" id="kpi-player-names">No active players</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">Memory (Container / Limit)</div>
+            <div class="kpi-value" id="kpi-mem">—</div>
+            <div class="progress"><div class="progress-bar" id="kpi-mem-bar"></div></div>
+            <div class="kpi-meta" id="kpi-heap">JVM Heap: —</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">CPU &amp; Latency</div>
+            <div class="kpi-value" id="kpi-cpu">—</div>
+            <div class="kpi-meta" id="kpi-ping">Ping: —</div>
+          </div>
+        </div>
+
+        <div class="card section-card">
+          <div class="card-head">
+            <h2>Quick Actions</h2>
+            <span class="muted small" id="quick-hint">Commands are sent live to the Featherforge console</span>
+          </div>
+          <div class="quick-grid">
+            <button class="btn btn-soft" data-cmd="save-all" type="button">Save World</button>
+            <button class="btn btn-soft" data-cmd="list" type="button">List Players</button>
+            <button class="btn btn-soft" data-cmd="time set day" type="button">Set Day</button>
+            <button class="btn btn-soft" data-cmd="time set night" type="button">Set Night</button>
+            <button class="btn btn-soft" data-cmd="weather clear" type="button">Clear Weather</button>
+            <button class="btn btn-soft" id="qa-backup" type="button">Backup Now</button>
+          </div>
+          <form class="say-form" id="form-say">
+            <input type="text" class="input" id="input-say" placeholder="Broadcast a message to all players (/say)…" maxlength="256">
+            <button class="btn btn-emerald" type="submit">Broadcast</button>
+          </form>
+        </div>
+
+        <div class="chart-grid">
+          <div class="card chart-card">
+            <div class="card-head">
+              <h2>RSS Memory &amp; Host Free RAM</h2>
+              <span class="muted small" id="chart-mem-meta">—</span>
+            </div>
+            <div class="chart-box" id="chart-mem"></div>
+            <div class="chart-legend">
+              <span><i class="swatch emerald"></i>Container RSS</span>
+              <span><i class="swatch cyan"></i>Host Available</span>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-head">
+              <h2>CPU Utilization</h2>
+              <span class="muted small" id="chart-cpu-meta">—</span>
+            </div>
+            <div class="chart-box" id="chart-cpu"></div>
+            <div class="chart-legend">
+              <span><i class="swatch amber"></i>Process CPU % (multi-core)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <div class="card section-card">
+            <div class="card-head">
+              <h2>G1 Garbage Collector</h2>
+              <span class="muted small" id="gc-count">—</span>
+            </div>
+            <div class="stat-row">
+              <div><span class="muted small">Avg Pause</span><strong id="gc-avg">—</strong></div>
+              <div><span class="muted small">P95 Pause</span><strong id="gc-p95">—</strong></div>
+              <div><span class="muted small">Max Pause</span><strong id="gc-max">—</strong></div>
+              <div><span class="muted small">Metaspace</span><strong id="gc-meta">—</strong></div>
+            </div>
+            <div class="chart-box chart-sm" id="chart-gc"></div>
+          </div>
+
+          <div class="card section-card">
+            <div class="card-head">
+              <h2>Storage &amp; Runtime</h2>
+              <span class="muted small" id="ov-version">—</span>
+            </div>
+            <dl class="kv-list">
+              <dt>World Size</dt><dd id="ov-world-size">—</dd>
+              <dt>Backups</dt><dd id="ov-backups">—</dd>
+              <dt>Mods Folder</dt><dd id="ov-mods">—</dd>
+              <dt>SSD Free Space</dt><dd id="ov-ssd-free">—</dd>
+              <dt>Featherforge Profile</dt><dd id="ov-profile">—</dd>
+              <dt>JVM Heap Range</dt><dd id="ov-ram-range">—</dd>
+              <dt>Idle Hibernation</dt><dd id="ov-idle">—</dd>
+              <dt>Zlib Compression</dt><dd id="ov-zlib">—</dd>
+              <dt>Whitelist / Auth</dt><dd id="ov-auth">—</dd>
+              <dt>Restarts / OOM</dt><dd id="ov-restarts">—</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONSOLE -->
+      <section class="panel" id="panel-console" role="tabpanel">
+        <div class="card console-card">
+          <div class="console-toolbar">
+            <div class="console-filters">
+              <select id="log-level" class="select">
+                <option value="ALL">All Levels</option>
+                <option value="CHAT">Chat Only</option>
+                <option value="INFO">INFO</option>
+                <option value="WARN">WARN</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+              <input type="text" id="log-search" class="input input-sm" placeholder="Filter logs…">
+            </div>
+            <div class="console-controls">
+              <span class="sse-pill" id="sse-status"><span class="dot"></span>Live</span>
+              <label class="toggle-inline"><input type="checkbox" id="log-autoscroll" checked> Auto-scroll</label>
+              <button class="btn btn-sm btn-ghost" id="btn-log-refresh" type="button">Reload</button>
+              <button class="btn btn-sm btn-ghost" id="btn-log-archives" type="button">Archives</button>
+            </div>
+          </div>
+          <div class="console-output" id="console-output" aria-live="polite"></div>
+          <form class="console-input-bar" id="form-console">
+            <span class="prompt">&gt;</span>
+            <input type="text" id="input-console" class="input console-input" placeholder="Type a Minecraft server command (e.g. list, say hi, save-all, op Player)…" autocomplete="off" maxlength="512">
+            <button class="btn btn-emerald" type="submit">Send</button>
+          </form>
+          <div class="chip-bar">
+            <button class="mini-chip" data-fill="list" type="button">list</button>
+            <button class="mini-chip" data-fill="save-all" type="button">save-all</button>
+            <button class="mini-chip" data-fill="tps" type="button">tps</button>
+            <button class="mini-chip" data-fill="say " type="button">say …</button>
+            <button class="mini-chip" data-fill="simplebackups backup start" type="button">backup</button>
+            <button class="mini-chip" data-fill="gamerule keepInventory true" type="button">keepInventory</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLAYERS -->
+      <section class="panel" id="panel-players" role="tabpanel">
+        <div class="card section-card">
+          <div class="card-head">
+            <h2>Access &amp; Player Command</h2>
+            <label class="switch-label">
+              <input type="checkbox" id="toggle-whitelist">
+              <span>Whitelist Enabled</span>
+            </label>
+          </div>
+          <form class="player-add-form" id="form-player-quick">
+            <input type="text" id="input-player-name" class="input" placeholder="Minecraft username…" pattern="[A-Za-z0-9_]{1,16}" maxlength="16" required>
+            <select id="select-player-action" class="select">
+              <option value="whitelist_add">Whitelist Add</option>
+              <option value="whitelist_remove">Whitelist Remove</option>
+              <option value="op">Make Operator (OP)</option>
+              <option value="deop">Remove Operator</option>
+              <option value="kick">Kick</option>
+              <option value="ban">Ban</option>
+              <option value="pardon">Unban (Pardon)</option>
+            </select>
+            <input type="text" id="input-player-reason" class="input" placeholder="Optional reason / message">
+            <button class="btn btn-emerald" type="submit">Run</button>
+          </form>
+        </div>
+
+        <div class="card section-card">
+          <div class="card-head">
+            <h2>Known Players</h2>
+            <span class="muted small" id="players-summary">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="players-table">
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th>Status</th>
+                  <th>Roles</th>
+                  <th>UUID</th>
+                  <th class="right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="players-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- BACKUPS -->
+      <section class="panel" id="panel-backups" role="tabpanel">
+        <div class="card section-card">
+          <div class="card-head">
+            <div>
+              <h2>World Backups (SimpleBackups)</h2>
+              <div class="muted small" id="backups-schedule">—</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-ghost" id="btn-backup-pause" type="button">Pause Auto</button>
+              <button class="btn btn-sm btn-ghost" id="btn-backup-unpause" type="button">Resume Auto</button>
+              <button class="btn btn-sm btn-emerald" id="btn-backup-create" type="button">Create Backup</button>
+            </div>
+          </div>
+          <div class="banner-info" id="backup-job-banner" hidden></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Archive</th>
+                  <th>Created</th>
+                  <th>Size</th>
+                  <th class="right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="backups-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="panel" id="panel-settings" role="tabpanel">
+        <div class="card section-card">
+          <div class="card-head">
+            <div>
+              <h2>server.properties</h2>
+              <div class="muted small">A backup is saved before writing. Restart the server to apply changes.</div>
+            </div>
+            <div class="btn-row">
+              <span class="dirty-badge" id="props-dirty" hidden>Unsaved changes</span>
+              <button class="btn btn-sm btn-ghost" id="btn-props-reset" type="button">Reset</button>
+              <button class="btn btn-sm btn-emerald" id="btn-props-save" type="button" disabled>Save Changes</button>
+            </div>
+          </div>
+          <div class="banner-warn" id="props-restart-banner" hidden>
+            <span>Settings saved. Restart Featherforge for changes to take effect.</span>
+            <button class="btn btn-sm btn-amber" id="btn-props-restart" type="button">Restart Now</button>
+          </div>
+          <div id="props-groups"></div>
+        </div>
+
+        <div class="card section-card">
+          <div class="card-head">
+            <h2>Protected Properties (Read-Only)</h2>
+            <span class="muted small">Managed by the Featherforge Docker stack</span>
+          </div>
+          <dl class="kv-list" id="props-readonly"></dl>
+        </div>
+      </section>
+
+      <!-- MODS -->
+      <section class="panel" id="panel-mods" role="tabpanel">
+        <div class="card section-card">
+          <div class="card-head">
+            <div>
+              <h2>Installed Mods</h2>
+              <div class="muted small" id="mods-summary">—</div>
+            </div>
+            <input type="text" id="mods-search" class="input input-sm" placeholder="Search 350+ mods…">
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>JAR Filename</th>
+                  <th class="right">Size</th>
+                </tr>
+              </thead>
+              <tbody id="mods-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 id="modal-title">Confirm Action</h3>
+      <p id="modal-body" class="muted"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modal-cancel" type="button">Cancel</button>
+        <button class="btn btn-danger" id="modal-confirm" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Archive Log Modal -->
+  <div class="modal-backdrop" id="archive-backdrop" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true">
+      <div class="card-head">
+        <h3 id="archive-title">Archived Logs</h3>
+        <button class="btn btn-sm btn-ghost" id="archive-close" type="button">Close</button>
+      </div>
+      <div class="archive-list" id="archive-list"></div>
+      <pre class="archive-viewer" id="archive-viewer" hidden></pre>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toasts" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

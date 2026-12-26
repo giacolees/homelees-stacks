@@ -121,6 +121,11 @@
 	handle @beszel {
 		reverse_proxy 127.0.0.1:8090
 	}
+	@mc host mc.{$DOMAIN}
+	handle @mc {
+		import sso
+		reverse_proxy 127.0.0.1:8085
+	}
 
 	handle {
 		abort
