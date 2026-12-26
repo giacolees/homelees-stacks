@@ -563,7 +563,16 @@ async def _handle_pick_film(q, ctx, u, item: dict[str, Any], user_query: str = "
         cancel_action="cancelm",
         title=f"{title} ({year})",
         options={k: r for k, _, r in options},
-        search_meta={"kind": "film", "title": title, "year": item.get("year"), "user_query": user_query},
+        search_meta={
+            "kind": "film",
+            "title": title,
+            "year": item.get("year"),
+            "user_query": user_query,
+            "original_title": item.get("originalTitle") or movie.get("originalTitle") or "",
+            "original_language": ((item.get("originalLanguage") or movie.get("originalLanguage") or {}).get("name") or ""),
+            "imdb_id": item.get("imdbId") or movie.get("imdbId") or "",
+            "studio": item.get("studio") or movie.get("studio") or "",
+        },
     )
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabm:{fid}:{k}")] for k, label, _ in options]
     if smart.enabled:
@@ -663,7 +672,16 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any], user_q
         cancel_action="cancels",
         title=f"{title} ({year})",
         options={k: r for k, _, r in options},
-        search_meta={"kind": kind, "title": title, "year": item.get("year"), "user_query": user_query},
+        search_meta={
+            "kind": kind,
+            "title": title,
+            "year": item.get("year"),
+            "user_query": user_query,
+            "original_title": item.get("originalTitle") or "",
+            "original_language": ((item.get("originalLanguage") or {}).get("name") or ""),
+            "imdb_id": item.get("imdbId") or series.get("imdbId") or "",
+            "studio": item.get("network") or series.get("network") or "",
+        },
     )
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabs:{fid}:{k}")] for k, label, _ in options]
     rows.append([
@@ -756,7 +774,7 @@ def _render_smart_results(
         rows.append([InlineKeyboardButton("🌐 Deep Verify Audio (Web)", callback_data=f"dl:smartverify:{fid}")])
     rows.append(nav_row)
     rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
-    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi (check audio) · ⚠️ Trap / SUB-only</i>")
+    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi · 🌍 Original audio · ⚠️ Trap / SUB-only</i>")
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
@@ -789,6 +807,10 @@ async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, f
         user_query=user_query,
         limit=5,
         on_status=on_status,
+        original_title=str(meta.get("original_title") or ""),
+        original_language=str(meta.get("original_language") or ""),
+        imdb_id=str(meta.get("imdb_id") or ""),
+        studio=str(meta.get("studio") or ""),
     )
     flow["ts"] = time.monotonic()
     flow["smart_results"] = results
@@ -857,7 +879,11 @@ async def _handle_smart_grab(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flo
         if category == "tv"
         else "Radarr will import it automatically once finished."
     )
-    warn = "\n⚠️ <i>Note: MULTi audio was not verified before grabbing.</i>" if sr.tier != "confirmed" else ""
+    warn = (
+        "\n🌍 <i>Original audio (no Italian dub found — Bazarr can look for Italian subtitles).</i>"
+        if sr.tier == "original"
+        else ("\n⚠️ <i>Note: MULTi audio was not verified before grabbing.</i>" if sr.tier != "confirmed" else "")
+    )
     await q.edit_message_text(
         f"✅ <b>Queued in qBittorrent</b> (<code>{category}</code>)\n"
         f"<b>{html.escape(title)}</b>\n"

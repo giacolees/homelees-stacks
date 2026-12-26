@@ -24,6 +24,7 @@ log = logging.getLogger("homelees-bot.smart")
 TIER_BADGES = {
     "confirmed": "🇮🇹",
     "probable": "🟡",
+    "original": "🌍",
     "trap": "⚠️",
 }
 
@@ -105,11 +106,12 @@ class SmartSearchError(Exception):
 class ScoredRelease:
     release: dict[str, Any]
     score: float
-    tier: str  # "confirmed" | "probable" | "trap"
-    badge: str  # "🇮🇹" | "🟡" | "⚠️"
+    tier: str  # "confirmed" | "probable" | "original" | "trap"
+    badge: str  # "🇮🇹" | "🟡" | "🌍" | "⚠️"
     reason: str
     is_pack: bool
     resolution: int
+    imdb_match: bool = False
 
 
 def redact_secrets(text: str) -> str:
@@ -206,6 +208,13 @@ def _is_pack_release(rel_title: str, size_bytes: int, kind: str) -> bool:
     return has_pack or (not has_single and size_bytes >= 4_000_000_000)
 
 
+def _imdb_num(imdb_id: str | int | None) -> int | None:
+    if not imdb_id:
+        return None
+    m = re.search(r"(\d+)", str(imdb_id))
+    return int(m.group(1)) if m else None
+
+
 def score_release(
     rel: dict[str, Any],
     kind: str,
@@ -214,6 +223,8 @@ def score_release(
     user_query: str = "",
     extra_titles: list[str] | None = None,
     allow_untagged_italian_title: str = "",
+    imdb_id: str | None = None,
+    allow_original: bool = False,
 ) -> ScoredRelease | None:
     """Score a raw Prowlarr result for Italian likelihood, quality, kind match, and health."""
     if (rel.get("protocol") or "torrent").lower() != "torrent":
@@ -224,9 +235,13 @@ def score_release(
     if _has_blocked_category(rel):
         return None
 
+    want_imdb = _imdb_num(imdb_id)
+    rel_imdb = _imdb_num(rel.get("imdbId"))
+    imdb_match = bool(want_imdb and rel_imdb and want_imdb == rel_imdb)
+
     extras = [t for t in ([user_query] + (extra_titles or [])) if t and normalize(t) != normalize(title)]
     title_candidates = [title, *extras]
-    if not _title_relevant(rel_title, title_candidates):
+    if not imdb_match and not _title_relevant(rel_title, title_candidates):
         return None
 
     has_ita = bool(EXPLICIT_ITA_RE.search(rel_title))
@@ -240,7 +255,8 @@ def score_release(
     )
 
     if not (has_ita or ita_grp or has_multi or matched_ita_title):
-        return None
+        if not (allow_original or imdb_match):
+            return None
 
     score = 0.0
     reasons: list[str] = []
@@ -266,11 +282,19 @@ def score_release(
         badge = "🟡"
         score += 32.0
         reasons.append("Italian title")
-    else:
+    elif has_multi:
         tier = "probable"
         badge = "🟡"
         score += 18.0
         reasons.append("MULTi (check audio)")
+    else:
+        tier = "original"
+        badge = "🌍"
+        score += 14.0 if imdb_match else 4.0
+        reasons.append("Original audio (no ITA)")
+
+    if imdb_match:
+        score += 20.0
 
     res = _extract_resolution(rel_title)
     if res == 1080:
@@ -338,6 +362,7 @@ def score_release(
         reason=" · ".join(reasons[:2]),
         is_pack=is_pack,
         resolution=res,
+        imdb_match=imdb_match,
     )
 
 
@@ -464,10 +489,27 @@ class AgyRankerClient:
             log.warning("agy-ranker %s failed (falling back): %s", path, e)
             return None
 
-    async def plan_queries(self, kind: str, title: str, year: Any, user_query: str) -> dict[str, Any] | None:
+    async def plan_queries(
+        self,
+        kind: str,
+        title: str,
+        year: Any,
+        user_query: str,
+        original_title: str = "",
+        original_language: str = "",
+        studio: str = "",
+    ) -> dict[str, Any] | None:
         return await self._post(
             "/plan-queries",
-            {"kind": kind, "title": title, "year": year, "user_query": user_query},
+            {
+                "kind": kind,
+                "title": title,
+                "year": year,
+                "user_query": user_query,
+                "original_title": original_title,
+                "original_language": original_language,
+                "studio": studio,
+            },
             timeout=32.0,
         )
 
@@ -478,6 +520,8 @@ class AgyRankerClient:
         year: Any,
         italian_title: str,
         candidates: list[ScoredRelease],
+        original_title: str = "",
+        original_language: str = "",
     ) -> list[dict[str, Any]] | None:
         payload_cands = [
             {
@@ -486,6 +530,7 @@ class AgyRankerClient:
                 "size": fmt_size(sr.release.get("size") or 0),
                 "seeders": int(sr.release.get("seeders") or 0),
                 "indexer": sr.release.get("indexer") or "?",
+                "imdb_match": sr.imdb_match,
             }
             for i, sr in enumerate(candidates[:25])
         ]
@@ -496,6 +541,8 @@ class AgyRankerClient:
                 "title": title,
                 "year": year,
                 "italian_title": italian_title,
+                "original_title": original_title,
+                "original_language": original_language,
                 "candidates": payload_cands,
             },
             timeout=35.0,
@@ -568,11 +615,18 @@ class SmartSearchClient:
         user_query: str = "",
         limit: int = 5,
         on_status: Callable[[str], Awaitable[None]] | None = None,
+        original_title: str = "",
+        original_language: str = "",
+        imdb_id: str = "",
+        studio: str = "",
     ) -> tuple[list[ScoredRelease], dict[str, Any]]:
         if not self.enabled:
             raise SmartSearchError("Smart ITA search is not enabled.")
 
         wave1 = build_wave1_queries(kind, title, user_query)
+        clean_imdb = (imdb_id or "").strip()
+        if clean_imdb and re.fullmatch(r"tt\d+", clean_imdb, re.IGNORECASE):
+            wave1.append(clean_imdb)
         seen_norm = {normalize(q) for q in wave1}
         raw: list[dict[str, Any]] = []
         errors: list[str] = []
@@ -583,7 +637,15 @@ class SmartSearchClient:
             # Wave 1 + agy query planning run in parallel (0s added wait for query planning)
             prowlarr_tasks = [self._query_prowlarr(client, q) for q in wave1]
             plan_task = (
-                self.agy.plan_queries(kind, title, year, user_query)
+                self.agy.plan_queries(
+                    kind,
+                    title,
+                    year,
+                    user_query,
+                    original_title=original_title,
+                    original_language=original_language,
+                    studio=studio,
+                )
                 if self.agy.enabled
                 else asyncio.sleep(0, result=None)
             )
@@ -597,7 +659,7 @@ class SmartSearchClient:
                 else:
                     raw.extend(item)
 
-            # Extract any new Italian/alternate queries discovered by agy
+            # Extract any new Italian/transliterated queries discovered by agy
             ai_extra_queries: list[str] = []
             if isinstance(plan, dict):
                 italian_title = (plan.get("italian_title") or "").strip()
@@ -612,7 +674,7 @@ class SmartSearchClient:
             if ai_extra_queries:
                 if on_status is not None:
                     hint = f" ({italian_title})" if italian_title and normalize(italian_title) != normalize(title) else ""
-                    await on_status(f"🔎 Searching Italian titles{hint} across Prowlarr...")
+                    await on_status(f"🔎 Searching alternate titles{hint} across Prowlarr...")
                 res_ai = await asyncio.gather(
                     *(self._query_prowlarr(client, q) for q in ai_extra_queries),
                     return_exceptions=True,
@@ -623,23 +685,30 @@ class SmartSearchClient:
                     else:
                         raw.extend(item)
 
-            extra_titles = ([italian_title] if italian_title else []) + alt_titles
-            deduped = deduplicate_releases(raw)
-            scored = [
-                s for s in (
-                    score_release(
-                        r,
-                        kind,
-                        title,
-                        year=year,
-                        user_query=user_query,
-                        extra_titles=extra_titles,
-                        allow_untagged_italian_title=italian_title,
+            extra_titles = ([italian_title] if italian_title else []) + ([original_title] if original_title else []) + alt_titles
+
+            def _score_all(allow_orig: bool) -> tuple[list[dict[str, Any]], list[ScoredRelease]]:
+                dd = deduplicate_releases(raw)
+                sc = [
+                    s for s in (
+                        score_release(
+                            r,
+                            kind,
+                            title,
+                            year=year,
+                            user_query=user_query,
+                            extra_titles=extra_titles,
+                            allow_untagged_italian_title=italian_title,
+                            imdb_id=clean_imdb,
+                            allow_original=allow_orig,
+                        )
+                        for r in dd
                     )
-                    for r in deduped
-                )
-                if s is not None
-            ]
+                    if s is not None
+                ]
+                return dd, sc
+
+            deduped, scored = _score_all(allow_orig=False)
 
             good_confirmed = [
                 s for s in scored
@@ -664,22 +733,11 @@ class SmartSearchClient:
                             errors.append(redact_secrets(str(item)))
                         else:
                             raw.extend(item)
-                    deduped = deduplicate_releases(raw)
-                    scored = [
-                        s for s in (
-                            score_release(
-                                r,
-                                kind,
-                                title,
-                                year=year,
-                                user_query=user_query,
-                                extra_titles=extra_titles,
-                                allow_untagged_italian_title=italian_title,
-                            )
-                            for r in deduped
-                        )
-                        if s is not None
-                    ]
+                    deduped, scored = _score_all(allow_orig=False)
+
+            # If no confirmed Italian releases exist, allow original-audio matches as fallback
+            if not any(s.tier == "confirmed" for s in scored):
+                deduped, scored = _score_all(allow_orig=True)
 
         if not raw and errors:
             raise SmartSearchError(errors[0])
@@ -693,7 +751,15 @@ class SmartSearchClient:
         if self.agy.enabled and pool:
             if on_status is not None:
                 await on_status(f"🤖 Ranking {min(len(pool), 25)} candidates with AI...")
-            picks = await self.agy.rank(kind, title, year, italian_title or title, pool[:25])
+            picks = await self.agy.rank(
+                kind,
+                title,
+                year,
+                italian_title or title,
+                pool[:25],
+                original_title=original_title,
+                original_language=original_language,
+            )
             if picks:
                 ranked: list[ScoredRelease] = []
                 for p in picks:
@@ -709,11 +775,12 @@ class SmartSearchClient:
                             reason=p["reason"],
                             is_pack=base_sr.is_pack,
                             resolution=base_sr.resolution,
+                            imdb_match=base_sr.imdb_match,
                         ))
                 if ranked:
                     ai_used = True
                     non_traps = [s for s in ranked if s.tier != "trap"]
-                    final_list = (non_traps if len(non_traps) >= 3 else ranked)[:limit]
+                    final_list = (non_traps if len(non_traps) >= 2 else ranked)[:limit]
                     return final_list, {
                         "raw_count": len(raw),
                         "unique_count": len(deduped),
@@ -724,7 +791,7 @@ class SmartSearchClient:
                     }
 
         non_traps = [s for s in pool if s.tier != "trap"]
-        if len(non_traps) >= 3:
+        if len(non_traps) >= 2:
             pool = non_traps
 
         return pool[:limit], {
