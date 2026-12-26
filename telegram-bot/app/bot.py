@@ -839,7 +839,7 @@ def _format_release_banner(stats: dict[str, Any]) -> str:
     }
     eng_map = {"yes": "✅ Yes", "no": "❌ No", "unknown": "❓ Unknown"}
     parts = []
-    if ita and ita != "unknown":
+    if ita:
         parts.append(f"🇮🇹 ITA dub: <b>{ita_map.get(ita, ita)}</b>")
     if eng and eng != "unknown":
         parts.append(f"🇬🇧 ENG audio: <b>{eng_map.get(eng, eng)}</b>")

@@ -585,6 +585,9 @@ class SmartSearchClient:
         self.prowlarr_url = os.environ.get("PROWLARR_URL", "http://prowlarr-ro-proxy:9696").rstrip("/")
         self.prowlarr_key = os.environ.get("PROWLARR_API_KEY", "").strip()
         self.flag_enabled = os.environ.get("ENABLE_SMART_SEARCH", "0").strip().lower() in ("1", "true", "yes", "on")
+        # Optional comma-separated indexer IDs to split fast vs slow indexers so 1 hung indexer never drops fast results
+        self.fast_indexers = [x.strip() for x in os.environ.get("PROWLARR_FAST_INDEXERS", "1,8,10,13").split(",") if x.strip().isdigit()]
+        self.slow_indexers = [x.strip() for x in os.environ.get("PROWLARR_SLOW_INDEXERS", "9").split(",") if x.strip().isdigit()]
         self.agy = AgyRankerClient()
 
     @property
@@ -595,12 +598,23 @@ class SmartSearchClient:
     def deep_verify_enabled(self) -> bool:
         return self.enabled and self.agy.deep_verify_enabled
 
-    async def _query_prowlarr(self, client: httpx.AsyncClient, query: str, limit: int = 100) -> list[dict[str, Any]]:
+    async def _query_prowlarr_raw(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        indexer_ids: list[str] | None = None,
+        limit: int = 100,
+        timeout: float = 12.0,
+    ) -> list[dict[str, Any]]:
+        params: list[tuple[str, Any]] = [("query", query), ("type", "search"), ("limit", limit)]
+        for iid in (indexer_ids or []):
+            params.append(("indexerIds", iid))
         try:
             r = await client.get(
                 f"{self.prowlarr_url}/api/v1/search",
                 headers={"X-Api-Key": self.prowlarr_key},
-                params={"query": query, "type": "search", "limit": limit},
+                params=params,
+                timeout=timeout,
             )
             if r.status_code >= 400:
                 raise SmartSearchError(f"Prowlarr search failed ({r.status_code}): {redact_secrets(r.text[:160])}")
@@ -608,6 +622,25 @@ class SmartSearchClient:
             return data if isinstance(data, list) else []
         except httpx.HTTPError as e:
             raise SmartSearchError(f"Prowlarr connection error: {redact_secrets(str(e))}") from e
+
+    async def _query_prowlarr(self, client: httpx.AsyncClient, query: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Query fast and slow indexer groups independently so a hung indexer never drops fast hits."""
+        if not self.fast_indexers:
+            return await self._query_prowlarr_raw(client, query, None, limit=limit, timeout=16.0)
+        tasks = [self._query_prowlarr_raw(client, query, self.fast_indexers, limit=limit, timeout=10.0)]
+        if self.slow_indexers:
+            tasks.append(self._query_prowlarr_raw(client, query, self.slow_indexers, limit=limit, timeout=11.0))
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        merged: list[dict[str, Any]] = []
+        errs: list[Exception] = []
+        for item in results:
+            if isinstance(item, Exception):
+                errs.append(item)
+            else:
+                merged.extend(item)
+        if not merged and len(errs) == len(tasks):
+            raise errs[0]
+        return merged
 
     async def search(
         self,
@@ -685,21 +718,6 @@ class SmartSearchClient:
                 ai_extra_queries = ai_extra_queries[:2]
 
             ita_dub_absent = release_info.get("ita_dub") in ("no", "sub_only", "unreleased")
-
-            if ai_extra_queries:
-                if on_status is not None:
-                    hint = f" ({italian_title})" if italian_title and normalize(italian_title) != normalize(title) else ""
-                    await on_status(f"🔎 Searching alternate titles{hint} across Prowlarr...")
-                res_ai = await asyncio.gather(
-                    *(self._query_prowlarr(client, q) for q in ai_extra_queries),
-                    return_exceptions=True,
-                )
-                for item in res_ai:
-                    if isinstance(item, Exception):
-                        errors.append(redact_secrets(str(item)))
-                    else:
-                        raw.extend(item)
-
             extra_titles = ([italian_title] if italian_title else []) + ([original_title] if original_title else []) + alt_titles
 
             def _score_all(allow_orig: bool) -> tuple[list[dict[str, Any]], list[ScoredRelease]]:
@@ -724,7 +742,6 @@ class SmartSearchClient:
                 return dd, sc
 
             deduped, scored = _score_all(allow_orig=False)
-
             good_confirmed = [
                 s for s in scored
                 if s.tier == "confirmed"
@@ -732,23 +749,31 @@ class SmartSearchClient:
                 and s.score >= 50.0
             ]
 
-            expanded = bool(ai_extra_queries)
+            # Collapse AI alternate-title queries + Wave 2 into AT MOST ONE follow-up wave (keeps latency low)
+            followup_queries: list[str] = list(ai_extra_queries)
             if len(good_confirmed) < 3 and not ita_dub_absent:
-                wave2 = build_wave2_queries(kind, title, user_query, seen=seen_norm)
-                if wave2:
-                    expanded = True
-                    if on_status is not None:
-                        await on_status("🔎 Expanding ITA search (groups / MULTi)...")
-                    res2 = await asyncio.gather(
-                        *(self._query_prowlarr(client, q) for q in wave2),
-                        return_exceptions=True,
-                    )
-                    for item in res2:
-                        if isinstance(item, Exception):
-                            errors.append(redact_secrets(str(item)))
-                        else:
-                            raw.extend(item)
-                    deduped, scored = _score_all(allow_orig=False)
+                for q in build_wave2_queries(kind, title, user_query, seen=seen_norm):
+                    if normalize(q) not in seen_norm:
+                        seen_norm.add(normalize(q))
+                        followup_queries.append(q)
+            followup_queries = followup_queries[:3]
+
+            expanded = False
+            if followup_queries and not (ita_dub_absent and any(s.imdb_match for s in _score_all(allow_orig=True)[1])):
+                expanded = True
+                if on_status is not None:
+                    hint = f" ({italian_title})" if italian_title and normalize(italian_title) != normalize(title) else ""
+                    await on_status(f"🔎 Searching alternate titles / groups{hint}...")
+                res2 = await asyncio.gather(
+                    *(self._query_prowlarr(client, q) for q in followup_queries),
+                    return_exceptions=True,
+                )
+                for item in res2:
+                    if isinstance(item, Exception):
+                        errors.append(redact_secrets(str(item)))
+                    else:
+                        raw.extend(item)
+                deduped, scored = _score_all(allow_orig=False)
 
             # If no confirmed Italian releases exist (or AI confirmed no ITA dub), allow original-audio matches as fallback
             if ita_dub_absent or not any(s.tier == "confirmed" for s in scored):

@@ -171,7 +171,8 @@ def handle_plan_queries(body: dict[str, Any]) -> dict[str, Any]:
         "transliterated original title + year for non-English films; include year for short titles <= 4 chars).\n"
         "4. `ita_dub`: whether an ITALIAN DUBBED audio version was released: "
         "'yes' (Italian audio/dub exists or native Italian), 'sub_only' (only subbed in Italy, no dub), "
-        "'no' (never released/dubbed in Italian), 'unreleased' (not yet released on home video/streaming), or 'unknown'.\n"
+        "'no' (no Italian theatrical/streaming/dub release found, e.g. US-only release), "
+        "'unreleased' (announced/in cinemas only, no home video/streaming yet), or 'unknown' (only if truly unable to check).\n"
         "5. `eng_dub`: whether an ENGLISH audio/dubbed version exists ('yes' if native English or English dub released, 'no', or 'unknown').\n"
         "6. `release_note`: concise 1-line note (max 110 chars) summarizing Italian/English release & dub status."
     )
