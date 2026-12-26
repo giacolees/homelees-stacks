@@ -701,40 +701,15 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any], user_q
     await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
-async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
-    meta = flow.get("search_meta") or {}
-    title = str(meta.get("title") or flow.get("title") or "?")
-    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
-    year = meta.get("year")
-    user_query = str(meta.get("user_query") or "")
+def _render_smart_results(
+    fid: str,
+    flow: dict[str, Any],
+    title: str,
+    results: list[Any],
+    stats: dict[str, Any],
+    verified: bool = False,
+) -> tuple[str, InlineKeyboardMarkup]:
     cancel_act = flow.get("cancel_action", "cancel")
-
-    flow["ts"] = time.monotonic()
-    await q.edit_message_text(
-        f"🔎 Running deep ITA search across Prowlarr for <b>{html.escape(title)}</b>...",
-        parse_mode=ParseMode.HTML,
-    )
-
-    async def on_expand():
-        try:
-            await q.edit_message_text(
-                f"🔎 Expanding ITA search (groups / MULTi) for <b>{html.escape(title)}</b>...",
-                parse_mode=ParseMode.HTML,
-            )
-        except Exception:
-            pass
-
-    results, stats = await smart.search(
-        kind=kind,
-        title=title,
-        year=year,
-        user_query=user_query,
-        limit=5,
-        on_expand=on_expand,
-    )
-    flow["ts"] = time.monotonic()
-    flow["smart_results"] = results
-
     nav_row = []
     if flow.get("fallback_text") and flow.get("fallback_markup"):
         nav_row.append(InlineKeyboardButton("⬅️ Back", callback_data=f"dl:smartback:{fid}"))
@@ -742,18 +717,24 @@ async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, f
 
     if not results:
         rows = [nav_row, [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")]]
-        await q.edit_message_text(
+        text = (
             f"❌ <b>Smart ITA</b> found no Italian or MULTi candidates for <b>{html.escape(title)}</b> "
-            f"<i>(checked {stats['unique_count']} unique releases)</i>.\n\n"
-            f"You can go back, paste a magnet link, or cancel:",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(rows),
+            f"<i>(checked {stats.get('unique_count', 0)} unique releases)</i>.\n\n"
+            f"You can go back, paste a magnet link, or cancel:"
         )
-        return
+        return text, InlineKeyboardMarkup(rows)
+
+    if verified:
+        mode_tag = "🌐 AI Web-Verified"
+    elif stats.get("ai_used"):
+        mode_tag = "🤖 AI"
+    else:
+        mode_tag = "⚡ Heuristic"
+    ita_t = (stats.get("italian_title") or "").strip()
+    aka = f" / <i>{html.escape(ita_t)}</i>" if ita_t and ita_t.lower() != title.lower() else ""
 
     lines = [
-        f"🔎 <b>Smart ITA results for {html.escape(title)}</b> "
-        f"<i>({len(results)} of {stats['matched_count']} matches)</i>:\n"
+        f"🔎 <b>Smart ITA ({mode_tag}) — {html.escape(title)}</b>{aka}\n"
     ]
     rows: list[list[InlineKeyboardButton]] = []
     for idx, sr in enumerate(results):
@@ -769,14 +750,80 @@ async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, f
                 callback_data=f"dl:smartgrab:{fid}:{idx}",
             )
         ])
+
+    has_uncertain = any(sr.tier in ("probable", "trap") for sr in results)
+    if smart.deep_verify_enabled and has_uncertain and not verified:
+        rows.append([InlineKeyboardButton("🌐 Deep Verify Audio (Web)", callback_data=f"dl:smartverify:{fid}")])
     rows.append(nav_row)
     rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
-    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi (check audio) · ⚠️ Possible trap</i>")
+    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi (check audio) · ⚠️ Trap / SUB-only</i>")
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
+    meta = flow.get("search_meta") or {}
+    title = str(meta.get("title") or flow.get("title") or "?")
+    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
+    year = meta.get("year")
+    user_query = str(meta.get("user_query") or "")
+
+    flow["ts"] = time.monotonic()
     await q.edit_message_text(
-        "\n".join(lines),
+        f"🔎 Running Smart ITA search for <b>{html.escape(title)}</b>...",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(rows),
     )
+
+    async def on_status(msg_text: str):
+        try:
+            await q.edit_message_text(
+                f"{html.escape(msg_text)}\n<b>{html.escape(title)}</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+    results, stats = await smart.search(
+        kind=kind,
+        title=title,
+        year=year,
+        user_query=user_query,
+        limit=5,
+        on_status=on_status,
+    )
+    flow["ts"] = time.monotonic()
+    flow["smart_results"] = results
+    flow["smart_stats"] = stats
+
+    text, kb = _render_smart_results(fid, flow, title, results, stats, verified=False)
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _handle_smart_verify(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
+    results = flow.get("smart_results") or []
+    meta = flow.get("search_meta") or {}
+    title = str(meta.get("title") or flow.get("title") or "?")
+    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
+    year = meta.get("year")
+    stats = flow.get("smart_stats") or {}
+
+    if not results:
+        await q.edit_message_text("⏳ Results expired.")
+        return
+    flow["ts"] = time.monotonic()
+    await q.edit_message_text(
+        f"🌐 Verifying MULTi / uncertain audio tracks via web search for <b>{html.escape(title)}</b>...\n"
+        f"<i>(This takes ~20–40s)</i>",
+        parse_mode=ParseMode.HTML,
+    )
+    verified_results = await smart.verify_candidates(kind, title, year, results)
+    flow["ts"] = time.monotonic()
+    if verified_results:
+        flow["smart_results"] = verified_results
+        text, kb = _render_smart_results(fid, flow, title, verified_results, stats, verified=True)
+    else:
+        text, kb = _render_smart_results(fid, flow, title, results, stats, verified=False)
+        text = "⚠️ <i>Web verification timed out — showing previous results.</i>\n\n" + text
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
 async def _handle_smart_grab(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any], idx: int):
@@ -1131,6 +1178,12 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 await q.edit_message_text("⚠️ Smart ITA search is disabled.")
                 return
             await _handle_smart_search(q, ctx, u, fid, flow)
+            return
+        if action == "smartverify":
+            if not smart.deep_verify_enabled:
+                await q.edit_message_text("⚠️ Deep Verify is disabled.")
+                return
+            await _handle_smart_verify(q, ctx, u, fid, flow)
             return
         if action == "smartback":
             fb_text = flow.get("fallback_text")

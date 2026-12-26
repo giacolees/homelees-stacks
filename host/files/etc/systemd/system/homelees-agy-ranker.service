@@ -1,0 +1,37 @@
+[Unit]
+Description=Hardened Unix-socket agy ranker bridge for telegram-bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=giacolees
+Group=giacolees
+RuntimeDirectory=homelees-agy-ranker
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=homelees-agy-ranker
+StateDirectoryMode=0700
+Environment=HOME=/home/giacolees
+Environment=PATH=/home/giacolees/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=AGY_BIN=/home/giacolees/.local/bin/agy
+Environment=AGY_MODEL=gemini-helium-low
+Environment=AGY_RANKER_SOCK=/run/homelees-agy-ranker/sock
+Environment=AGY_RANKER_WORKDIR=/var/lib/homelees-agy-ranker/work
+ExecStart=/usr/bin/python3 /usr/local/sbin/homelees-agy-ranker
+Restart=on-failure
+RestartSec=3
+
+# Hardening: no write access to system/stacks/media, secrets completely inaccessible
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadOnlyPaths=/opt/stacks /mnt/media
+ReadWritePaths=/run/homelees-agy-ranker /var/lib/homelees-agy-ranker /home/giacolees/.gemini
+InaccessiblePaths=/opt/stacks/telegram-bot/.env /opt/stacks/downloads/.env /opt/stacks/sso/.env /home/giacolees/.ssh
+
+[Install]
+WantedBy=multi-user.target

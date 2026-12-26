@@ -1,10 +1,13 @@
-"""Deterministic deep Italian search via read-only Prowlarr proxy.
+"""Deterministic deep Italian search + optional agy AI ranking via Unix socket.
 
-Isolated module gated by ENABLE_SMART_SEARCH=1 in telegram-bot/.env.
-Communicates only with PROWLARR_URL (GET /api/v1/search and GET /*/download)
-and never logs or exposes API keys in errors.
+Isolated module gated by:
+  - ENABLE_SMART_SEARCH=1 (enables Prowlarr deep ITA search)
+  - ENABLE_AGY_RANKER=1   (enables agy query planning & ranking via Unix socket;
+                           falls back silently to heuristics if unavailable)
+  - AGY_RANKER_MODE=hybrid|fast|deep (default: hybrid)
 """
 import asyncio
+import logging
 import math
 import os
 import re
@@ -15,6 +18,14 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import httpx
 
 from media import fmt_size
+
+log = logging.getLogger("homelees-bot.smart")
+
+TIER_BADGES = {
+    "confirmed": "🇮🇹",
+    "probable": "🟡",
+    "trap": "⚠️",
+}
 
 BLOCKED_CAT_RANGES = (
     (3000, 3999),  # Audio
@@ -40,7 +51,7 @@ ITA_GROUPS_RE = re.compile(
     r"\b(?:dynit|mircrew|stress|cannarflix|tntvillage|tnt[ ._-]*village|"
     r"scambioetico|ilcorsaronero|lullozzo|ph4nt0mx|jeddak|v3sp4ev3r|"
     r"realdmdj|salvotnt|cosmo[ ._-]*crew|herpc|bluworld|yamato[ ._-]*video|"
-    r"armor|ddl[ ._-]*ita)\b",
+    r"armor|ddl[ ._-]*ita|nahom)\b",
     re.IGNORECASE,
 )
 
@@ -138,7 +149,6 @@ def _has_blocked_category(rel: dict[str, Any]) -> bool:
     ids = [int(c.get("id", 0)) for c in cats if isinstance(c, dict) and c.get("id")]
     if not ids:
         return False
-    # Allow if ANY category is non-blocked (e.g. 2000, 5000, 5070, 8000 Other)
     for cid in ids:
         if not any(lo <= cid <= hi for lo, hi in BLOCKED_CAT_RANGES):
             return False
@@ -171,23 +181,29 @@ def _title_relevant(rel_title: str, candidates: list[str]) -> bool:
         if not toks:
             continue
         matched = sum(1 for t in toks if t in rel_set or t in norm_rel)
-        # Short 1-2 word titles require all tokens; longer titles require >= 65%
         needed = len(toks) if len(toks) <= 2 else math.ceil(len(toks) * 0.65)
         if matched >= needed:
             return True
     return False
 
 
-def _detect_spinoff_penalty(rel_title: str, kind: str, title: str, user_query: str) -> float:
+def _detect_spinoff_penalty(rel_title: str, kind: str, title: str, extra_titles: list[str]) -> float:
     if kind not in ("tv", "anime"):
         return 0.0
-    req_blob = f"{title} {user_query}".lower()
-    # Check each spinoff match: penalize only if the user didn't ask for that spinoff
+    req_blob = " ".join([title, *extra_titles]).lower()
     for m in SPINOFF_MOVIE_RE.finditer(rel_title):
         token = m.group(0).strip().lower()
         if token and token not in req_blob:
             return -32.0
     return 0.0
+
+
+def _is_pack_release(rel_title: str, size_bytes: int, kind: str) -> bool:
+    if kind not in ("tv", "anime"):
+        return False
+    has_pack = bool(SERIES_PACK_RE.search(rel_title))
+    has_single = bool(SINGLE_EP_RE.search(rel_title))
+    return has_pack or (not has_single and size_bytes >= 4_000_000_000)
 
 
 def score_release(
@@ -196,6 +212,8 @@ def score_release(
     title: str,
     year: int | str | None = None,
     user_query: str = "",
+    extra_titles: list[str] | None = None,
+    allow_untagged_italian_title: str = "",
 ) -> ScoredRelease | None:
     """Score a raw Prowlarr result for Italian likelihood, quality, kind match, and health."""
     if (rel.get("protocol") or "torrent").lower() != "torrent":
@@ -206,9 +224,8 @@ def score_release(
     if _has_blocked_category(rel):
         return None
 
-    title_candidates = [title]
-    if user_query and normalize(user_query) != normalize(title):
-        title_candidates.append(user_query)
+    extras = [t for t in ([user_query] + (extra_titles or [])) if t and normalize(t) != normalize(title)]
+    title_candidates = [title, *extras]
     if not _title_relevant(rel_title, title_candidates):
         return None
 
@@ -216,9 +233,13 @@ def score_release(
     ita_grp = ITA_GROUPS_RE.search(rel_title)
     has_multi = bool(MULTI_RE.search(rel_title))
     fr_trap = FRENCH_TRAP_RE.search(rel_title)
+    matched_ita_title = bool(
+        allow_untagged_italian_title
+        and normalize(allow_untagged_italian_title) != normalize(title)
+        and _title_relevant(rel_title, [allow_untagged_italian_title])
+    )
 
-    # Smart ITA only surfaces releases with at least an Italian or MULTi signal
-    if not (has_ita or ita_grp or has_multi):
+    if not (has_ita or ita_grp or has_multi or matched_ita_title):
         return None
 
     score = 0.0
@@ -240,13 +261,17 @@ def score_release(
         badge = "⚠️"
         score -= 30.0
         reasons.append(f"French MULTi? ({fr_trap.group(0)})")
+    elif matched_ita_title:
+        tier = "probable"
+        badge = "🟡"
+        score += 32.0
+        reasons.append("Italian title")
     else:
         tier = "probable"
         badge = "🟡"
         score += 18.0
         reasons.append("MULTi (check audio)")
 
-    # Resolution & source quality
     res = _extract_resolution(rel_title)
     if res == 1080:
         score += 15.0
@@ -264,14 +289,12 @@ def score_release(
     elif "web-dl" in tl or "webdl" in tl or "webrip" in tl or "web" in tl:
         score += 5.0
 
-    # Category soft hint
     score += _category_bonus(rel, kind)
 
-    # Media-kind sanity (series pack vs movie/spinoff)
     size_bytes = int(rel.get("size") or 0)
     has_pack_tag = bool(SERIES_PACK_RE.search(rel_title))
     has_single_ep = bool(SINGLE_EP_RE.search(rel_title))
-    spinoff_pen = _detect_spinoff_penalty(rel_title, kind, title, user_query)
+    spinoff_pen = _detect_spinoff_penalty(rel_title, kind, title, extras)
     is_pack = False
 
     if kind in ("tv", "anime"):
@@ -285,7 +308,6 @@ def score_release(
         elif has_single_ep:
             score -= 6.0
     else:
-        # Film: penalize TV season packs; reward matching year
         if has_pack_tag or has_single_ep:
             score -= 30.0
             reasons.append("TV pack?")
@@ -301,7 +323,6 @@ def score_release(
                 else:
                     score -= 15.0
 
-    # Seeder health
     seeders = int(rel.get("seeders") or 0)
     if seeders <= 0:
         score -= 40.0
@@ -321,13 +342,11 @@ def score_release(
 
 
 def _size_bucket(sz: int) -> int:
-    # Public indexers like LimeTorrents round multi-GB sizes to ~0.1 GB
     return round(sz / 100_000_000) if sz >= 1_000_000_000 else round(sz / 10_000_000)
 
 
 def deduplicate_releases(releases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplicate by lowercase infoHash, then collapse cross-indexer mirrors with matching size+resolution."""
-    # Pass 1: exact infoHash
     by_hash: dict[str, dict[str, Any]] = {}
     no_hash: list[dict[str, Any]] = []
     for rel in releases:
@@ -340,7 +359,6 @@ def deduplicate_releases(releases: list[dict[str, Any]]) -> list[dict[str, Any]]
         else:
             no_hash.append(rel)
 
-    # Pass 2: collapse mirrors where one indexer (e.g. LimeTorrents) omits infoHash & trims title
     merged: list[dict[str, Any]] = list(by_hash.values())
     seen_size_res: dict[tuple[int, int], int] = {}
     for idx, rel in enumerate(merged):
@@ -414,15 +432,119 @@ def smart_button_label(num: int, sr: ScoredRelease) -> str:
     return label[:60]
 
 
+class AgyRankerClient:
+    """Client for host homelees-agy-ranker over mounted Unix domain socket."""
+
+    def __init__(self) -> None:
+        self.sock_path = os.environ.get("AGY_RANKER_SOCK", "/run/agy-ranker/sock").strip()
+        self.flag_enabled = os.environ.get("ENABLE_AGY_RANKER", "0").strip().lower() in ("1", "true", "yes", "on")
+        self.mode = os.environ.get("AGY_RANKER_MODE", "hybrid").strip().lower()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.flag_enabled and self.sock_path and os.path.exists(self.sock_path))
+
+    @property
+    def deep_verify_enabled(self) -> bool:
+        return self.enabled and self.mode in ("hybrid", "deep")
+
+    async def _post(self, path: str, payload: dict[str, Any], timeout: float = 35.0) -> dict[str, Any] | None:
+        if not self.enabled:
+            return None
+        try:
+            transport = httpx.AsyncHTTPTransport(uds=self.sock_path)
+            async with httpx.AsyncClient(transport=transport, base_url="http://agy-ranker", timeout=timeout) as c:
+                r = await c.post(path, json=payload)
+                if r.status_code != 200:
+                    log.warning("agy-ranker %s returned %s: %s", path, r.status_code, r.text[:160])
+                    return None
+                data = r.json()
+                return data if isinstance(data, dict) else None
+        except Exception as e:
+            log.warning("agy-ranker %s failed (falling back): %s", path, e)
+            return None
+
+    async def plan_queries(self, kind: str, title: str, year: Any, user_query: str) -> dict[str, Any] | None:
+        return await self._post(
+            "/plan-queries",
+            {"kind": kind, "title": title, "year": year, "user_query": user_query},
+            timeout=32.0,
+        )
+
+    async def rank(
+        self,
+        kind: str,
+        title: str,
+        year: Any,
+        italian_title: str,
+        candidates: list[ScoredRelease],
+    ) -> list[dict[str, Any]] | None:
+        payload_cands = [
+            {
+                "idx": i,
+                "title": (sr.release.get("title") or "")[:150],
+                "size": fmt_size(sr.release.get("size") or 0),
+                "seeders": int(sr.release.get("seeders") or 0),
+                "indexer": sr.release.get("indexer") or "?",
+            }
+            for i, sr in enumerate(candidates[:25])
+        ]
+        res = await self._post(
+            "/rank",
+            {
+                "kind": kind,
+                "title": title,
+                "year": year,
+                "italian_title": italian_title,
+                "candidates": payload_cands,
+            },
+            timeout=35.0,
+        )
+        if not res or not res.get("picks"):
+            return None
+        return res["picks"]
+
+    async def verify(
+        self,
+        kind: str,
+        title: str,
+        year: Any,
+        candidates: list[ScoredRelease],
+    ) -> list[dict[str, Any]] | None:
+        payload_cands = [
+            {
+                "idx": i,
+                "title": (sr.release.get("title") or "")[:150],
+                "size": fmt_size(sr.release.get("size") or 0),
+                "seeders": int(sr.release.get("seeders") or 0),
+                "indexer": sr.release.get("indexer") or "?",
+            }
+            for i, sr in enumerate(candidates[:6])
+        ]
+        res = await self._post(
+            "/verify",
+            {"kind": kind, "title": title, "year": year, "candidates": payload_cands},
+            timeout=60.0,
+        )
+        if not res or not res.get("picks"):
+            return None
+        return res["picks"]
+
+
 class SmartSearchClient:
     def __init__(self) -> None:
         self.prowlarr_url = os.environ.get("PROWLARR_URL", "http://prowlarr-ro-proxy:9696").rstrip("/")
         self.prowlarr_key = os.environ.get("PROWLARR_API_KEY", "").strip()
         self.flag_enabled = os.environ.get("ENABLE_SMART_SEARCH", "0").strip().lower() in ("1", "true", "yes", "on")
+        self.agy = AgyRankerClient()
 
     @property
     def enabled(self) -> bool:
         return bool(self.flag_enabled and self.prowlarr_url and self.prowlarr_key)
+
+    @property
+    def deep_verify_enabled(self) -> bool:
+        return self.enabled and self.agy.deep_verify_enabled
 
     async def _query_prowlarr(self, client: httpx.AsyncClient, query: str, limit: int = 100) -> list[dict[str, Any]]:
         try:
@@ -445,32 +567,80 @@ class SmartSearchClient:
         year: int | str | None = None,
         user_query: str = "",
         limit: int = 5,
-        on_expand: Callable[[], Awaitable[None]] | None = None,
+        on_status: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[list[ScoredRelease], dict[str, Any]]:
         if not self.enabled:
             raise SmartSearchError("Smart ITA search is not enabled.")
 
         wave1 = build_wave1_queries(kind, title, user_query)
+        seen_norm = {normalize(q) for q in wave1}
         raw: list[dict[str, Any]] = []
         errors: list[str] = []
+        italian_title = ""
+        alt_titles: list[str] = []
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            res1 = await asyncio.gather(
-                *(self._query_prowlarr(client, q) for q in wave1),
-                return_exceptions=True,
+            # Wave 1 + agy query planning run in parallel (0s added wait for query planning)
+            prowlarr_tasks = [self._query_prowlarr(client, q) for q in wave1]
+            plan_task = (
+                self.agy.plan_queries(kind, title, year, user_query)
+                if self.agy.enabled
+                else asyncio.sleep(0, result=None)
             )
+            gathered = await asyncio.gather(*prowlarr_tasks, plan_task, return_exceptions=True)
+            res1 = gathered[:-1]
+            plan = gathered[-1] if not isinstance(gathered[-1], Exception) else None
+
             for item in res1:
                 if isinstance(item, Exception):
                     errors.append(redact_secrets(str(item)))
                 else:
                     raw.extend(item)
 
+            # Extract any new Italian/alternate queries discovered by agy
+            ai_extra_queries: list[str] = []
+            if isinstance(plan, dict):
+                italian_title = (plan.get("italian_title") or "").strip()
+                alt_titles = [t for t in (plan.get("alt_titles") or []) if isinstance(t, str) and t.strip()]
+                for q in (plan.get("queries") or []):
+                    nq = normalize(q)
+                    if nq and nq not in seen_norm:
+                        seen_norm.add(nq)
+                        ai_extra_queries.append(q.strip())
+                ai_extra_queries = ai_extra_queries[:2]
+
+            if ai_extra_queries:
+                if on_status is not None:
+                    hint = f" ({italian_title})" if italian_title and normalize(italian_title) != normalize(title) else ""
+                    await on_status(f"🔎 Searching Italian titles{hint} across Prowlarr...")
+                res_ai = await asyncio.gather(
+                    *(self._query_prowlarr(client, q) for q in ai_extra_queries),
+                    return_exceptions=True,
+                )
+                for item in res_ai:
+                    if isinstance(item, Exception):
+                        errors.append(redact_secrets(str(item)))
+                    else:
+                        raw.extend(item)
+
+            extra_titles = ([italian_title] if italian_title else []) + alt_titles
             deduped = deduplicate_releases(raw)
             scored = [
-                s for s in (score_release(r, kind, title, year=year, user_query=user_query) for r in deduped)
+                s for s in (
+                    score_release(
+                        r,
+                        kind,
+                        title,
+                        year=year,
+                        user_query=user_query,
+                        extra_titles=extra_titles,
+                        allow_untagged_italian_title=italian_title,
+                    )
+                    for r in deduped
+                )
                 if s is not None
             ]
-            # Count solid seeded confirmed ITA hits (not penalized spinoffs)
+
             good_confirmed = [
                 s for s in scored
                 if s.tier == "confirmed"
@@ -478,16 +648,13 @@ class SmartSearchClient:
                 and s.score >= 50.0
             ]
 
-            expanded = False
+            expanded = bool(ai_extra_queries)
             if len(good_confirmed) < 3:
-                wave2 = build_wave2_queries(kind, title, user_query, seen=set(wave1))
+                wave2 = build_wave2_queries(kind, title, user_query, seen=seen_norm)
                 if wave2:
                     expanded = True
-                    if on_expand is not None:
-                        try:
-                            await on_expand()
-                        except Exception:
-                            pass
+                    if on_status is not None:
+                        await on_status("🔎 Expanding ITA search (groups / MULTi)...")
                     res2 = await asyncio.gather(
                         *(self._query_prowlarr(client, q) for q in wave2),
                         return_exceptions=True,
@@ -499,19 +666,63 @@ class SmartSearchClient:
                             raw.extend(item)
                     deduped = deduplicate_releases(raw)
                     scored = [
-                        s for s in (score_release(r, kind, title, year=year, user_query=user_query) for r in deduped)
+                        s for s in (
+                            score_release(
+                                r,
+                                kind,
+                                title,
+                                year=year,
+                                user_query=user_query,
+                                extra_titles=extra_titles,
+                                allow_untagged_italian_title=italian_title,
+                            )
+                            for r in deduped
+                        )
                         if s is not None
                     ]
 
         if not raw and errors:
             raise SmartSearchError(errors[0])
 
-        # Drop 0-seeder hits if we have seeded options; sort by score then seeders
         seeded = [s for s in scored if int(s.release.get("seeders") or 0) > 0]
         pool = seeded if seeded else scored
         pool.sort(key=lambda s: (s.score, int(s.release.get("seeders") or 0)), reverse=True)
 
-        # Avoid showing French traps if we already have >= 3 real confirmed/probable hits
+        # AI Re-ranking over top ~25 real candidates (graceful fallback to heuristics)
+        ai_used = False
+        if self.agy.enabled and pool:
+            if on_status is not None:
+                await on_status(f"🤖 Ranking {min(len(pool), 25)} candidates with AI...")
+            picks = await self.agy.rank(kind, title, year, italian_title or title, pool[:25])
+            if picks:
+                ranked: list[ScoredRelease] = []
+                for p in picks:
+                    idx = p["idx"]
+                    if 0 <= idx < min(len(pool), 25):
+                        base_sr = pool[idx]
+                        tier = p["tier"]
+                        ranked.append(ScoredRelease(
+                            release=base_sr.release,
+                            score=base_sr.score,
+                            tier=tier,
+                            badge=TIER_BADGES.get(tier, "🟡"),
+                            reason=p["reason"],
+                            is_pack=base_sr.is_pack,
+                            resolution=base_sr.resolution,
+                        ))
+                if ranked:
+                    ai_used = True
+                    non_traps = [s for s in ranked if s.tier != "trap"]
+                    final_list = (non_traps if len(non_traps) >= 3 else ranked)[:limit]
+                    return final_list, {
+                        "raw_count": len(raw),
+                        "unique_count": len(deduped),
+                        "matched_count": len(scored),
+                        "expanded": expanded,
+                        "ai_used": True,
+                        "italian_title": italian_title,
+                    }
+
         non_traps = [s for s in pool if s.tier != "trap"]
         if len(non_traps) >= 3:
             pool = non_traps
@@ -521,10 +732,42 @@ class SmartSearchClient:
             "unique_count": len(deduped),
             "matched_count": len(scored),
             "expanded": expanded,
+            "ai_used": ai_used,
+            "italian_title": italian_title,
         }
 
+    async def verify_candidates(
+        self,
+        kind: str,
+        title: str,
+        year: int | str | None,
+        candidates: list[ScoredRelease],
+    ) -> list[ScoredRelease] | None:
+        if not self.deep_verify_enabled or not candidates:
+            return None
+        picks = await self.agy.verify(kind, title, year, candidates)
+        if not picks:
+            return None
+        updated: list[ScoredRelease] = []
+        seen: set[int] = set()
+        for p in picks:
+            idx = p["idx"]
+            if 0 <= idx < len(candidates) and idx not in seen:
+                seen.add(idx)
+                base_sr = candidates[idx]
+                tier = p["tier"]
+                updated.append(ScoredRelease(
+                    release=base_sr.release,
+                    score=base_sr.score,
+                    tier=tier,
+                    badge=TIER_BADGES.get(tier, "🟡"),
+                    reason=p["reason"],
+                    is_pack=base_sr.is_pack,
+                    resolution=base_sr.resolution,
+                ))
+        return updated or None
+
     def _rewrite_proxy_url(self, url: str) -> str:
-        """Rewrite Prowlarr download URL host to PROWLARR_URL so it traverses prowlarr-ro-proxy."""
         target = urlsplit(self.prowlarr_url)
         src = urlsplit(url)
         return urlunsplit((target.scheme, target.netloc, src.path, src.query, ""))
@@ -552,7 +795,6 @@ class SmartSearchClient:
                     if loc.lower().startswith("magnet:"):
                         return "magnet", loc
                 elif r.status_code == 200 and r.content:
-                    # Bencoded .torrent files start with 'd'
                     if r.content[:1] == b"d":
                         return "torrent", r.content
             except httpx.HTTPError as e:
