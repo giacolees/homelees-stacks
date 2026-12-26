@@ -282,3 +282,28 @@ class MediaClient:
                     raise ArrError(f"qBittorrent rejected magnet ({r2.status_code}): {r2.text[:120]}")
         except httpx.HTTPError as e:
             raise ArrError(f"qBittorrent connection error: {e}") from e
+
+    async def add_torrent_bytes(
+        self, torrent_bytes: bytes, category: str, filename: str = "release.torrent"
+    ) -> None:
+        if not self.qbit_url or not self.qbit_user or not self.qbit_pass:
+            raise ArrError("qBittorrent add-only proxy is not configured.")
+        if category not in ("movies", "tv"):
+            raise ArrError(f"Unsupported category: {category}")
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as c:
+                r = await c.post(
+                    f"{self.qbit_url}/api/v2/auth/login",
+                    data={"username": self.qbit_user, "password": self.qbit_pass},
+                )
+                if r.status_code not in (200, 204) or r.text.strip() == "Fails.":
+                    raise ArrError(f"qBittorrent login failed ({r.status_code}).")
+                r2 = await c.post(
+                    f"{self.qbit_url}/api/v2/torrents/add",
+                    data={"category": category},
+                    files={"torrents": (filename, torrent_bytes, "application/x-bittorrent")},
+                )
+                if r2.status_code not in (200, 204) or r2.text.strip().lower().startswith("fails"):
+                    raise ArrError(f"qBittorrent rejected torrent ({r2.status_code}): {r2.text[:120]}")
+        except httpx.HTTPError as e:
+            raise ArrError(f"qBittorrent connection error: {e}") from e

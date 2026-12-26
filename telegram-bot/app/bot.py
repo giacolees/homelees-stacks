@@ -41,6 +41,12 @@ from books import (
     book_year,
 )
 from media import ArrError, MediaClient, classify_releases, release_summary, validate_magnet
+from smart_search import (
+    SmartSearchClient,
+    SmartSearchError,
+    format_smart_summary,
+    smart_button_label,
+)
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -58,6 +64,7 @@ BOOK_WATCH_TIMEOUT = 360  # 6 min max polling for Shelfmark download completion
 auth = AuthManager()
 media = MediaClient()
 books = BookClient()
+smart = SmartSearchClient()
 
 
 def read_json(name):
@@ -377,19 +384,35 @@ async def _run_lookup(
 
     if not items:
         cat = "movies" if kind == "film" else "tv"
-        fid = _new_flow(ctx, u.id, step="magnet_only", category=cat, title=query, cancel_action="cancel")
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
-        ]])
-        await status_msg.edit_text(
-            f"❌ No {kind} results found for <b>{html.escape(query)}</b>.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb,
+        fid = _new_flow(
+            ctx,
+            u.id,
+            step="magnet_only",
+            category=cat,
+            title=query,
+            cancel_action="cancel",
+            search_meta={"kind": kind, "title": query, "year": None, "user_query": query},
         )
+        body = f"❌ No {kind} results found for <b>{html.escape(query)}</b>."
+        if smart.enabled:
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+                    InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                ],
+                [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}")],
+            ])
+        else:
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
+            ]])
+        _flows(ctx)[fid]["fallback_text"] = body
+        _flows(ctx)[fid]["fallback_markup"] = kb
+        await status_msg.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
 
-    fid = _new_flow(ctx, u.id, step="pick", kind=kind, items=items)
+    fid = _new_flow(ctx, u.id, step="pick", kind=kind, items=items, user_query=query)
     rows = []
     for idx, it in enumerate(items):
         title = it.get("title", "?")
@@ -485,7 +508,7 @@ def _make_download_cmd(fixed_kind: str | None):
     return handler
 
 
-async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
+async def _handle_pick_film(q, ctx, u, item: dict[str, Any], user_query: str = ""):
     title = item.get("title", "?")
     year = item.get("year") or "?"
     tmdb_id = item.get("tmdbId")
@@ -540,12 +563,20 @@ async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
         cancel_action="cancelm",
         title=f"{title} ({year})",
         options={k: r for k, _, r in options},
+        search_meta={"kind": "film", "title": title, "year": item.get("year"), "user_query": user_query},
     )
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabm:{fid}:{k}")] for k, label, _ in options]
-    rows.append([
-        InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-        InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}"),
-    ])
+    if smart.enabled:
+        rows.append([
+            InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+        ])
+        rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}")])
+    else:
+        rows.append([
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}"),
+        ])
     if options:
         details = "\n".join(
             f"• <b>{html.escape(label)}</b>\n  <code>{html.escape(r.get('title', '?')[:90])}</code>"
@@ -560,10 +591,13 @@ async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
             f"❌ No Italian or English releases found for <b>{html.escape(title)} ({year})</b>.\n\n"
             f"You can paste a magnet link to download it via qBittorrent, or cancel:"
         )
-    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    kb = InlineKeyboardMarkup(rows)
+    _flows(ctx)[fid]["fallback_text"] = body
+    _flows(ctx)[fid]["fallback_markup"] = kb
+    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
-async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any]):
+async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any], user_query: str = ""):
     title = item.get("title", "?")
     year = item.get("year") or "?"
     tvdb_id = item.get("tvdbId")
@@ -629,16 +663,24 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any]):
         cancel_action="cancels",
         title=f"{title} ({year})",
         options={k: r for k, _, r in options},
+        search_meta={"kind": kind, "title": title, "year": item.get("year"), "user_query": user_query},
     )
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabs:{fid}:{k}")] for k, label, _ in options]
     rows.append([
         InlineKeyboardButton("🔍 Search Season 1", callback_data=f"dl:ssearch:{fid}:1"),
         InlineKeyboardButton("🔍 Search All", callback_data=f"dl:ssearch:{fid}:all"),
     ])
-    rows.append([
-        InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-        InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}"),
-    ])
+    if smart.enabled:
+        rows.append([
+            InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+        ])
+        rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}")])
+    else:
+        rows.append([
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}"),
+        ])
     if options:
         details = "\n".join(
             f"• <b>{html.escape(label)}</b>\n  <code>{html.escape(r.get('title', '?')[:90])}</code>"
@@ -653,7 +695,130 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any]):
             f"⚠️ No Italian, English, or Japanese releases found for <b>{html.escape(title)} ({year})</b> ({ep_tag}).\n\n"
             f"You can still trigger a Sonarr season/series search or cancel:"
         )
-    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    kb = InlineKeyboardMarkup(rows)
+    _flows(ctx)[fid]["fallback_text"] = body
+    _flows(ctx)[fid]["fallback_markup"] = kb
+    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
+    meta = flow.get("search_meta") or {}
+    title = str(meta.get("title") or flow.get("title") or "?")
+    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
+    year = meta.get("year")
+    user_query = str(meta.get("user_query") or "")
+    cancel_act = flow.get("cancel_action", "cancel")
+
+    flow["ts"] = time.monotonic()
+    await q.edit_message_text(
+        f"🔎 Running deep ITA search across Prowlarr for <b>{html.escape(title)}</b>...",
+        parse_mode=ParseMode.HTML,
+    )
+
+    async def on_expand():
+        try:
+            await q.edit_message_text(
+                f"🔎 Expanding ITA search (groups / MULTi) for <b>{html.escape(title)}</b>...",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+    results, stats = await smart.search(
+        kind=kind,
+        title=title,
+        year=year,
+        user_query=user_query,
+        limit=5,
+        on_expand=on_expand,
+    )
+    flow["ts"] = time.monotonic()
+    flow["smart_results"] = results
+
+    nav_row = []
+    if flow.get("fallback_text") and flow.get("fallback_markup"):
+        nav_row.append(InlineKeyboardButton("⬅️ Back", callback_data=f"dl:smartback:{fid}"))
+    nav_row.append(InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"))
+
+    if not results:
+        rows = [nav_row, [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")]]
+        await q.edit_message_text(
+            f"❌ <b>Smart ITA</b> found no Italian or MULTi candidates for <b>{html.escape(title)}</b> "
+            f"<i>(checked {stats['unique_count']} unique releases)</i>.\n\n"
+            f"You can go back, paste a magnet link, or cancel:",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+        return
+
+    lines = [
+        f"🔎 <b>Smart ITA results for {html.escape(title)}</b> "
+        f"<i>({len(results)} of {stats['matched_count']} matches)</i>:\n"
+    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, sr in enumerate(results):
+        num = idx + 1
+        rel_title = str(sr.release.get("title") or "?")
+        lines.append(
+            f"{num}. <b>{html.escape(format_smart_summary(sr))}</b>\n"
+            f"   <code>{html.escape(rel_title[:110])}</code>"
+        )
+        rows.append([
+            InlineKeyboardButton(
+                smart_button_label(num, sr),
+                callback_data=f"dl:smartgrab:{fid}:{idx}",
+            )
+        ])
+    rows.append(nav_row)
+    rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
+    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi (check audio) · ⚠️ Possible trap</i>")
+    await q.edit_message_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def _handle_smart_grab(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any], idx: int):
+    results = flow.get("smart_results") or []
+    if idx < 0 or idx >= len(results):
+        await q.edit_message_text("⏳ Option expired.")
+        return
+    sr = results[idx]
+    rel = sr.release
+    rel_title = str(rel.get("title") or "?")
+    category = flow.get("category", "movies")
+    title = flow.get("title", rel_title)
+
+    await q.edit_message_text(
+        f"⏳ Sending to qBittorrent (<code>{category}</code>)...\n<code>{html.escape(rel_title[:110])}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+    kind_res, payload = await smart.resolve_download(rel)
+    if kind_res == "magnet":
+        await media.add_magnet(str(payload), category=category)
+    else:
+        await media.add_torrent_bytes(bytes(payload), category=category)
+
+    _flows(ctx).pop(fid, None)
+    log.info(
+        "SMART GRAB user=%s category=%s tier=%s via=%s title=%r rel=%r",
+        u.id, category, sr.tier, kind_res, title, rel_title,
+    )
+    note = (
+        "Episode-order priority &amp; early Sonarr import will run automatically for TV packs."
+        if category == "tv"
+        else "Radarr will import it automatically once finished."
+    )
+    warn = "\n⚠️ <i>Note: MULTi audio was not verified before grabbing.</i>" if sr.tier != "confirmed" else ""
+    await q.edit_message_text(
+        f"✅ <b>Queued in qBittorrent</b> (<code>{category}</code>)\n"
+        f"<b>{html.escape(title)}</b>\n"
+        f"<code>{html.escape(rel_title[:140])}</code>\n"
+        f"<i>{html.escape(format_smart_summary(sr))}</i>\n"
+        f"<i>{note}</i>{warn}",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 # ------------------------------------------------------- book /book flow (Shelfmark)
@@ -954,11 +1119,33 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             idx = int(parts[3])
             item = flow["items"][idx]
             kind = flow["kind"]
+            user_query = flow.get("user_query", "")
             _flows(ctx).pop(fid, None)
             if kind == "film":
-                await _handle_pick_film(q, ctx, u, item)
+                await _handle_pick_film(q, ctx, u, item, user_query=user_query)
             else:
-                await _handle_pick_series(q, ctx, u, kind, item)
+                await _handle_pick_series(q, ctx, u, kind, item, user_query=user_query)
+            return
+        if action == "smart":
+            if not smart.enabled:
+                await q.edit_message_text("⚠️ Smart ITA search is disabled.")
+                return
+            await _handle_smart_search(q, ctx, u, fid, flow)
+            return
+        if action == "smartback":
+            fb_text = flow.get("fallback_text")
+            fb_kb = flow.get("fallback_markup")
+            if not fb_text or not fb_kb:
+                await q.edit_message_text("⏳ Previous menu expired.")
+                return
+            flow["ts"] = time.monotonic()
+            await q.edit_message_text(fb_text, parse_mode=ParseMode.HTML, reply_markup=fb_kb)
+            return
+        if action == "smartgrab" and len(parts) == 4:
+            if not smart.enabled:
+                await q.edit_message_text("⚠️ Smart ITA search is disabled.")
+                return
+            await _handle_smart_grab(q, ctx, u, fid, flow, int(parts[3]))
             return
         if action == "grabm" and len(parts) == 4:
             key = parts[3]
@@ -1028,7 +1215,7 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 return
             await _handle_pick_book(q, ctx, u, items[idx])
             return
-    except (ArrError, BookError) as e:
+    except (ArrError, BookError, SmartSearchError) as e:
         await q.edit_message_text(f"⚠️ Error: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
 
 
