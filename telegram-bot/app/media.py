@@ -2,12 +2,14 @@
 
 Least-privilege design:
 - Communicates only with http://radarr:7878 and http://sonarr:8989 over the
-  isolated arr-bot Docker bridge network.
-- Never issues DELETE calls or deleteFiles=true; cancelling a request only
-  unmonitors a newly added item.
+  isolated arr-bot Docker bridge network, and qbit-add-proxy (add-only).
+- Delete operations are limited to Radarr/Sonarr library files (after explicit
+  2-step Telegram confirmation within an unlocked Authelia session); qBittorrent
+  remains strictly add-only.
 """
 import os
 import re
+from collections import Counter
 from typing import Any
 
 import httpx
@@ -127,6 +129,135 @@ def validate_magnet(text: str) -> str | None:
     return uri
 
 
+def _fmt_lang_counts(raw: str) -> str:
+    """Format slash-separated MediaInfo language codes like 'ita/ita/ita/jpn' -> 'ita (×3), jpn'."""
+    parts = [p.strip().lower() for p in re.split(r"[/,;]+", raw or "") if p.strip()]
+    if not parts:
+        return ""
+    counts = Counter(parts)
+    out = []
+    for lang, cnt in counts.items():
+        out.append(f"{lang} (×{cnt})" if cnt > 1 else lang)
+    return ", ".join(out)
+
+
+def format_file_mediainfo(media_file: dict[str, Any]) -> dict[str, str]:
+    """Extract readable audio, subtitle, video, quality, and size metadata from a Radarr/Sonarr file object."""
+    mi = media_file.get("mediaInfo") or {}
+    qname = ((media_file.get("quality") or {}).get("quality") or {}).get("name") or "?"
+    size_s = fmt_size(media_file.get("size") or 0)
+
+    audio_langs = _fmt_lang_counts(mi.get("audioLanguages") or "")
+    if not audio_langs:
+        arr_langs = [l.get("name", "") for l in (media_file.get("languages") or []) if l.get("name")]
+        audio_langs = ", ".join(arr_langs) or "unknown"
+    audio_codec = (mi.get("audioCodec") or "").strip()
+    audio_ch = mi.get("audioChannels")
+    audio_meta = " ".join(x for x in (audio_codec, f"{audio_ch}" if audio_ch else "") if x)
+    audio_str = f"{audio_langs} ({audio_meta})" if audio_meta else audio_langs
+
+    sub_langs = _fmt_lang_counts(mi.get("subtitles") or "") or "none"
+
+    res = (mi.get("resolution") or "").strip()
+    vcodec = (mi.get("videoCodec") or "").strip()
+    bit_depth = mi.get("videoBitDepth")
+    hdr = (mi.get("videoDynamicRangeType") or mi.get("videoDynamicRange") or "").strip()
+    vparts = [x for x in (res, vcodec, f"{bit_depth}-bit" if bit_depth and int(bit_depth) >= 10 else "", hdr) if x]
+    video_str = " · ".join(vparts) if vparts else qname
+
+    return {
+        "quality": qname,
+        "size": size_s,
+        "audio": audio_str,
+        "subs": sub_langs,
+        "video": video_str,
+        "runtime": (mi.get("runTime") or "").strip(),
+        "path": (media_file.get("relativePath") or media_file.get("path") or "").strip(),
+    }
+
+
+def summarize_series_mediainfo(episode_files: list[dict[str, Any]]) -> dict[str, str]:
+    """Aggregate audio/subtitle languages, video codecs, and total size across a series' downloaded files."""
+    if not episode_files:
+        return {"audio": "none", "subs": "none", "video": "none", "size": "0 MB"}
+    audio_set: list[str] = []
+    sub_set: list[str] = []
+    vcodecs: Counter[str] = Counter()
+    acodecs: Counter[str] = Counter()
+    qualities: Counter[str] = Counter()
+    total_bytes = 0
+
+    for ef in episode_files:
+        total_bytes += int(ef.get("size") or 0)
+        qname = ((ef.get("quality") or {}).get("quality") or {}).get("name")
+        if qname:
+            qualities[qname] += 1
+        mi = ef.get("mediaInfo") or {}
+        for tok in re.split(r"[/,;]+", mi.get("audioLanguages") or ""):
+            t = tok.strip().lower()
+            if t and t not in audio_set:
+                audio_set.append(t)
+        if not mi.get("audioLanguages"):
+            for l in (ef.get("languages") or []):
+                n = (l.get("name") or "").strip().lower()
+                if n and n not in audio_set:
+                    audio_set.append(n)
+        for tok in re.split(r"[/,;]+", mi.get("subtitles") or ""):
+            t = tok.strip().lower()
+            if t and t not in sub_set:
+                sub_set.append(t)
+        vc = (mi.get("videoCodec") or "").strip()
+        if vc:
+            vcodecs[vc] += 1
+        ac = (mi.get("audioCodec") or "").strip()
+        if ac:
+            acodecs[ac] += 1
+
+    top_q = qualities.most_common(1)[0][0] if qualities else "?"
+    top_vc = vcodecs.most_common(1)[0][0] if vcodecs else ""
+    top_ac = acodecs.most_common(1)[0][0] if acodecs else ""
+    audio_str = ", ".join(audio_set) if audio_set else "unknown"
+    if top_ac:
+        audio_str += f" ({top_ac})"
+    return {
+        "audio": audio_str,
+        "subs": ", ".join(sub_set) if sub_set else "none",
+        "video": f"{top_q} · {top_vc}" if top_vc else top_q,
+        "size": fmt_size(total_bytes),
+    }
+
+
+def parse_number_selection(text: str, valid_numbers: set[int]) -> list[int]:
+    """Parse user range text like '1-5, 8, 10-12' or 'all' against a set of valid integers."""
+    raw = (text or "").strip().lower()
+    if not raw:
+        return []
+    if raw in ("all", "tutte", "tutti", "*"):
+        return sorted(valid_numbers)
+    selected: set[int] = set()
+    for chunk in re.split(r"[,;\s]+", raw):
+        if not chunk:
+            continue
+        # Strip optional leading 'e', 'ep', 's' prefixes
+        c = re.sub(r"^(?:ep?|s)", "", chunk, flags=re.IGNORECASE)
+        if "-" in c:
+            parts = c.split("-", 1)
+            p1 = re.sub(r"^(?:ep?|s)", "", parts[0], flags=re.IGNORECASE)
+            p2 = re.sub(r"^(?:ep?|s)", "", parts[1], flags=re.IGNORECASE)
+            if p1.isdigit() and p2.isdigit():
+                lo, hi = int(p1), int(p2)
+                if lo > hi:
+                    lo, hi = hi, lo
+                for n in range(lo, min(hi, lo + 500) + 1):
+                    if n in valid_numbers:
+                        selected.add(n)
+        elif c.isdigit():
+            n = int(c)
+            if n in valid_numbers:
+                selected.add(n)
+    return sorted(selected)
+
+
 class MediaClient:
     def __init__(self) -> None:
         self.radarr_url = os.environ.get("RADARR_URL", "http://radarr:7878").rstrip("/")
@@ -200,6 +331,22 @@ class MediaClient:
         m["monitored"] = False
         await self._req(self.radarr_url, self.radarr_key, "PUT", f"movie/{movie_id}", json_body=m)
 
+    async def get_movie(self, movie_id: int) -> dict[str, Any]:
+        return await self._req(self.radarr_url, self.radarr_key, "GET", f"movie/{movie_id}")
+
+    async def delete_movie(self, movie_id: int, delete_files: bool = True) -> None:
+        await self._req(
+            self.radarr_url,
+            self.radarr_key,
+            "DELETE",
+            f"movie/{movie_id}",
+            params={
+                "deleteFiles": "true" if delete_files else "false",
+                "addImportExclusion": "false",
+            },
+            timeout=30.0,
+        )
+
     # ----------------------------------------------------------------- Sonarr
     async def lookup_series(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
         res = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series/lookup", params={"term": term})
@@ -259,6 +406,107 @@ class MediaClient:
         s = await self._req(self.sonarr_url, self.sonarr_key, "GET", f"series/{series_id}")
         s["monitored"] = False
         await self._req(self.sonarr_url, self.sonarr_key, "PUT", f"series/{series_id}", json_body=s)
+
+    async def get_series(self, series_id: int) -> dict[str, Any]:
+        return await self._req(self.sonarr_url, self.sonarr_key, "GET", f"series/{series_id}")
+
+    async def get_series_episodes(self, series_id: int) -> list[dict[str, Any]]:
+        return await self._req(
+            self.sonarr_url, self.sonarr_key, "GET", "episode", params={"seriesId": series_id}
+        ) or []
+
+    async def get_series_episode_files(self, series_id: int) -> list[dict[str, Any]]:
+        return await self._req(
+            self.sonarr_url, self.sonarr_key, "GET", "episodefile", params={"seriesId": series_id}
+        ) or []
+
+    async def search_season_releases(self, series_id: int, season_number: int) -> list[dict[str, Any]]:
+        return await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "GET",
+            "release",
+            params={"seriesId": series_id, "seasonNumber": season_number},
+            timeout=60.0,
+        ) or []
+
+    async def search_episode_releases(self, episode_id: int) -> list[dict[str, Any]]:
+        return await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "GET",
+            "release",
+            params={"episodeId": episode_id},
+            timeout=60.0,
+        ) or []
+
+    async def set_seasons_monitored(self, series_id: int, monitored_seasons: set[int]) -> dict[str, Any]:
+        s = await self.get_series(series_id)
+        for sea in s.get("seasons") or []:
+            sn = sea.get("seasonNumber")
+            sea["monitored"] = sn in monitored_seasons
+        s["monitored"] = bool(monitored_seasons)
+        return await self._req(self.sonarr_url, self.sonarr_key, "PUT", f"series/{series_id}", json_body=s)
+
+    async def set_episodes_monitored(self, episode_ids: list[int], monitored: bool) -> Any:
+        if not episode_ids:
+            return None
+        return await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "PUT",
+            "episode/monitor",
+            json_body={"episodeIds": episode_ids, "monitored": monitored},
+        )
+
+    async def trigger_episodes_search(self, episode_ids: list[int]) -> Any:
+        return await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "POST",
+            "command",
+            json_body={"name": "EpisodeSearch", "episodeIds": episode_ids},
+        )
+
+    async def delete_series(self, series_id: int, delete_files: bool = True) -> None:
+        await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "DELETE",
+            f"series/{series_id}",
+            params={
+                "deleteFiles": "true" if delete_files else "false",
+                "addImportListExclusion": "false",
+            },
+            timeout=30.0,
+        )
+
+    async def delete_episode_file(self, episode_file_id: int) -> None:
+        await self._req(
+            self.sonarr_url,
+            self.sonarr_key,
+            "DELETE",
+            f"episodefile/{episode_file_id}",
+            timeout=30.0,
+        )
+
+    async def delete_episode_and_unmonitor(self, episode_id: int, episode_file_id: int) -> None:
+        await self.delete_episode_file(episode_file_id)
+        await self.set_episodes_monitored([episode_id], monitored=False)
+
+    async def delete_season_files_and_unmonitor(
+        self, series_id: int, season_number: int, episode_file_ids: list[int]
+    ) -> int:
+        deleted = 0
+        for ef_id in set(episode_file_ids):
+            await self.delete_episode_file(ef_id)
+            deleted += 1
+        s = await self.get_series(series_id)
+        for sea in s.get("seasons") or []:
+            if sea.get("seasonNumber") == season_number:
+                sea["monitored"] = False
+        await self._req(self.sonarr_url, self.sonarr_key, "PUT", f"series/{series_id}", json_body=s)
+        return deleted
 
     # ------------------------------------------------- qBittorrent (add-only)
     async def add_magnet(self, magnet_uri: str, category: str) -> None:

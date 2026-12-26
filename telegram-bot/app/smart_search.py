@@ -522,6 +522,7 @@ class AgyRankerClient:
         candidates: list[ScoredRelease],
         original_title: str = "",
         original_language: str = "",
+        scope_label: str = "",
     ) -> list[dict[str, Any]] | None:
         payload_cands = [
             {
@@ -543,6 +544,7 @@ class AgyRankerClient:
                 "italian_title": italian_title,
                 "original_title": original_title,
                 "original_language": original_language,
+                "scope_label": scope_label,
                 "candidates": payload_cands,
             },
             timeout=35.0,
@@ -619,11 +621,16 @@ class SmartSearchClient:
         original_language: str = "",
         imdb_id: str = "",
         studio: str = "",
+        scope_label: str = "",
     ) -> tuple[list[ScoredRelease], dict[str, Any]]:
         if not self.enabled:
             raise SmartSearchError("Smart ITA search is not enabled.")
 
-        wave1 = build_wave1_queries(kind, title, user_query)
+        clean_scope = (scope_label or "").strip()
+        if clean_scope and re.fullmatch(r"S\d{2}(?:E\d{2})?", clean_scope, re.IGNORECASE):
+            wave1 = [f"{title.strip()} {clean_scope} ITA", f"{title.strip()} {clean_scope}"]
+        else:
+            wave1 = build_wave1_queries(kind, title, user_query)
         clean_imdb = (imdb_id or "").strip()
         if clean_imdb and re.fullmatch(r"tt\d+", clean_imdb, re.IGNORECASE):
             wave1.append(clean_imdb)
@@ -759,6 +766,7 @@ class SmartSearchClient:
                 pool[:25],
                 original_title=original_title,
                 original_language=original_language,
+                scope_label=clean_scope,
             )
             if picks:
                 ranked: list[ScoredRelease] = []
