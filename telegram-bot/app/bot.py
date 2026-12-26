@@ -867,6 +867,29 @@ def _render_smart_results(
     banner = _format_release_banner(stats)
 
     if not results:
+        rows: list[list[InlineKeyboardButton]] = []
+        orig_pool = stats.get("original_pool") or []
+        if stats.get("ita_absent"):
+            if orig_pool:
+                rows.append([
+                    InlineKeyboardButton(
+                        f"🌍 Show Original / ENG Releases ({len(orig_pool)})",
+                        callback_data=f"dl:smartorig:{fid}",
+                    )
+                ])
+            rows.append(nav_row)
+            rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
+            text = (
+                f"ℹ️ <b>No Italian dub available for {html.escape(title)}</b>\n\n"
+                + (f"{banner}\n" if banner else "")
+                + (
+                    "Stopped Italian search early — tap below if you still want English/original audio:"
+                    if orig_pool
+                    else "Stopped Italian search early. You can go back, paste a magnet link, or cancel:"
+                )
+            )
+            return text, InlineKeyboardMarkup(rows)
+
         rows = [nav_row, [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")]]
         text = (
             f"❌ <b>Smart ITA</b> found no candidates for <b>{html.escape(title)}</b> "
@@ -1348,6 +1371,19 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 await q.edit_message_text("⚠️ Deep Verify is disabled.")
                 return
             await _handle_smart_verify(q, ctx, u, fid, flow)
+            return
+        if action == "smartorig":
+            stats = flow.get("smart_stats") or {}
+            orig_pool = stats.get("original_pool") or []
+            if not orig_pool:
+                await q.edit_message_text("⏳ Original release list expired.")
+                return
+            meta = flow.get("search_meta") or {}
+            title = str(meta.get("title") or flow.get("title") or "?")
+            flow["smart_results"] = orig_pool
+            flow["ts"] = time.monotonic()
+            text, kb = _render_smart_results(fid, flow, title, orig_pool, {**stats, "ita_absent": False}, verified=False)
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
             return
         if action == "smartback":
             fb_text = flow.get("fallback_text")

@@ -775,8 +775,28 @@ class SmartSearchClient:
                         raw.extend(item)
                 deduped, scored = _score_all(allow_orig=False)
 
-            # If no confirmed Italian releases exist (or AI confirmed no ITA dub), allow original-audio matches as fallback
-            if ita_dub_absent or not any(s.tier == "confirmed" for s in scored):
+            # If no confirmed Italian releases exist (or AI confirmed no ITA dub), build original-audio fallback pool
+            if ita_dub_absent and not any(s.tier == "confirmed" for s in scored):
+                deduped, orig_scored = _score_all(allow_orig=True)
+                orig_seeded = [s for s in orig_scored if int(s.release.get("seeders") or 0) > 0]
+                orig_pool = orig_seeded if orig_seeded else orig_scored
+                orig_pool.sort(key=lambda s: (s.score, int(s.release.get("seeders") or 0)), reverse=True)
+                orig_non_traps = [s for s in orig_pool if s.tier != "trap"]
+                if len(orig_non_traps) >= 2:
+                    orig_pool = orig_non_traps
+                return [], {
+                    "raw_count": len(raw),
+                    "unique_count": len(deduped),
+                    "matched_count": 0,
+                    "expanded": expanded,
+                    "ai_used": True,
+                    "italian_title": italian_title,
+                    "release_info": release_info,
+                    "ita_absent": True,
+                    "original_pool": orig_pool[:limit],
+                }
+
+            if not any(s.tier == "confirmed" for s in scored):
                 deduped, scored = _score_all(allow_orig=True)
 
         if not raw and errors:
