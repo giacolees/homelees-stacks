@@ -51,3 +51,5 @@
 /usr/local/sbin/homelees-igpu-status
 /etc/systemd/system/homelees-igpu-status.service
 /etc/default/zramswap
+/usr/local/sbin/homelees-agy-ranker
+/etc/systemd/system/homelees-agy-ranker.service

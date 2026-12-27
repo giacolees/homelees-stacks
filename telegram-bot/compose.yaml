@@ -17,6 +17,8 @@ services:
       - STATUS_DIR=/status
       - RADARR_URL=http://radarr:7878
       - SONARR_URL=http://sonarr:8989
+      - PROWLARR_URL=http://prowlarr-ro-proxy:9696
+      - AGY_RANKER_SOCK=/run/agy-ranker/sock
       - SHELFMARK_URL=http://shelfmark-proxy:8084
       - QBIT_URL=http://qbit-add-proxy:8080
       - AUTH_LISTEN_PORT=8787
@@ -28,6 +30,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - /var/lib/homelees-status:/status:ro
+      - /run/homelees-agy-ranker:/run/agy-ranker
     networks: [internal, egress, arr-bot]
     depends_on: [socket-proxy]
     read_only: true

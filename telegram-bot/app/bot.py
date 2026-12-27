@@ -40,7 +40,38 @@ from books import (
     book_summary,
     book_year,
 )
-from media import ArrError, MediaClient, classify_releases, release_summary, validate_magnet
+from media import (
+    ArrError,
+    MediaClient,
+    classify_releases,
+    fmt_size,
+    parse_number_selection,
+    release_summary,
+    validate_magnet,
+)
+from library_flow import (
+    _season_breakdown,
+    build_scope_label,
+    render_ep_season_chooser,
+    render_episode_delete_confirm,
+    render_episode_detail,
+    render_episode_picker,
+    render_epman_list,
+    render_epman_seasons,
+    render_movie_delete_confirm,
+    render_movie_library_card,
+    render_scope_menu,
+    render_season_delete_confirm,
+    render_season_picker,
+    render_series_delete_confirm,
+    render_series_library_card,
+)
+from smart_search import (
+    SmartSearchClient,
+    SmartSearchError,
+    format_smart_summary,
+    smart_button_label,
+)
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -58,6 +89,7 @@ BOOK_WATCH_TIMEOUT = 360  # 6 min max polling for Shelfmark download completion
 auth = AuthManager()
 media = MediaClient()
 books = BookClient()
+smart = SmartSearchClient()
 
 
 def read_json(name):
@@ -372,24 +404,69 @@ async def _run_lookup(
     try:
         items = await (media.lookup_movies(query) if kind == "film" else media.lookup_series(query))
     except ArrError as e:
-        await status_msg.edit_text(f"⚠️ Lookup failed: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+        cat = "movies" if kind == "film" else "tv"
+        fid = _new_flow(
+            ctx,
+            u.id,
+            step="magnet_only",
+            category=cat,
+            title=query,
+            cancel_action="cancel",
+            search_meta={"kind": kind, "title": query, "year": None, "user_query": query},
+        )
+        body = (
+            f"⚠️ Metadata lookup failed (upstream server blip): <code>{html.escape(str(e)[:180])}</code>\n\n"
+            f"You can still search directly with <b>Smart ITA</b> or paste a magnet link:"
+        )
+        if smart.enabled:
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+                    InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                ],
+                [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}")],
+            ])
+        else:
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
+            ]])
+        _flows(ctx)[fid]["fallback_text"] = body
+        _flows(ctx)[fid]["fallback_markup"] = kb
+        await status_msg.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
 
     if not items:
         cat = "movies" if kind == "film" else "tv"
-        fid = _new_flow(ctx, u.id, step="magnet_only", category=cat, title=query, cancel_action="cancel")
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
-        ]])
-        await status_msg.edit_text(
-            f"❌ No {kind} results found for <b>{html.escape(query)}</b>.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb,
+        fid = _new_flow(
+            ctx,
+            u.id,
+            step="magnet_only",
+            category=cat,
+            title=query,
+            cancel_action="cancel",
+            search_meta={"kind": kind, "title": query, "year": None, "user_query": query},
         )
+        body = f"❌ No {kind} results found for <b>{html.escape(query)}</b>."
+        if smart.enabled:
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+                    InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                ],
+                [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}")],
+            ])
+        else:
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
+            ]])
+        _flows(ctx)[fid]["fallback_text"] = body
+        _flows(ctx)[fid]["fallback_markup"] = kb
+        await status_msg.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
 
-    fid = _new_flow(ctx, u.id, step="pick", kind=kind, items=items)
+    fid = _new_flow(ctx, u.id, step="pick", kind=kind, items=items, user_query=query)
     rows = []
     for idx, it in enumerate(items):
         title = it.get("title", "?")
@@ -485,27 +562,20 @@ def _make_download_cmd(fixed_kind: str | None):
     return handler
 
 
-async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
-    title = item.get("title", "?")
-    year = item.get("year") or "?"
-    tmdb_id = item.get("tmdbId")
+async def _search_film_releases_flow(
+    q, ctx, u, movie: dict[str, Any], newly_added: bool, item: dict[str, Any], user_query: str = ""
+):
+    title = movie.get("title") or item.get("title", "?")
+    year = movie.get("year") or item.get("year") or "?"
     await q.edit_message_text(
         f"🔎 Checking Radarr releases for <b>{html.escape(title)} ({year})</b>...",
         parse_mode=ParseMode.HTML,
     )
-    movie, newly_added = await media.ensure_movie(tmdb_id, profile_id=1)
-    if movie.get("hasFile"):
-        await q.edit_message_text(
-            f"✅ <b>{html.escape(title)} ({year})</b> is already downloaded in Radarr.",
-            parse_mode=ParseMode.HTML,
-        )
-        return
-
     rels = await media.search_movie_releases(movie["id"])
     buckets = classify_releases(rels, is_series=False)
 
-    # Auto-grab ONLY if Italian + 1080p is found
-    if buckets["italian_1080p"]:
+    # Auto-grab ONLY if Italian + 1080p is found and movie not already downloaded
+    if buckets["italian_1080p"] and not movie.get("hasFile"):
         best = buckets["italian_1080p"][0]
         await media.grab_movie_release(best["guid"], best["indexerId"])
         log.info("GRAB FILM (auto ITA 1080p) user=%s title=%r rel=%r", u.id, title, best.get("title"))
@@ -518,8 +588,11 @@ async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
         )
         return
 
-    # Fallback: ask user before grabbing any non-1080p or English release
+    # Fallback (or upgrade search on existing film): ask user before grabbing
     options: list[tuple[str, str, dict[str, Any]]] = []
+    if buckets["italian_1080p"]:
+        r = buckets["italian_1080p"][0]
+        options.append(("it_1080", f"🇮🇹 Italian 1080p ({release_summary(r)})", r))
     if buckets["italian_other"]:
         r = buckets["italian_other"][0]
         options.append(("it_oth", f"🇮🇹 Italian ({release_summary(r)})", r))
@@ -535,80 +608,122 @@ async def _handle_pick_film(q, ctx, u, item: dict[str, Any]):
         u.id,
         step="fallback_film",
         movie_id=movie["id"],
+        movie=movie,
+        item=item,
         newly_added=newly_added,
         category="movies",
         cancel_action="cancelm",
         title=f"{title} ({year})",
         options={k: r for k, _, r in options},
+        search_meta={
+            "kind": "film",
+            "title": title,
+            "year": item.get("year") or movie.get("year"),
+            "user_query": user_query,
+            "original_title": item.get("originalTitle") or movie.get("originalTitle") or "",
+            "original_language": ((item.get("originalLanguage") or movie.get("originalLanguage") or {}).get("name") or ""),
+            "imdb_id": item.get("imdbId") or movie.get("imdbId") or "",
+            "studio": item.get("studio") or movie.get("studio") or "",
+        },
     )
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabm:{fid}:{k}")] for k, label, _ in options]
-    rows.append([
-        InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-        InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}"),
-    ])
+    if smart.enabled:
+        rows.append([
+            InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+        ])
+        rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}")])
+    else:
+        rows.append([
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancelm:{fid}"),
+        ])
     if options:
         details = "\n".join(
             f"• <b>{html.escape(label)}</b>\n  <code>{html.escape(r.get('title', '?')[:90])}</code>"
             for _, label, r in options
         )
-        body = (
-            f"⚠️ No <b>Italian 1080p</b> release found for <b>{html.escape(title)} ({year})</b>.\n\n"
-            f"Available fallbacks:\n{details}\n\nDownload one of these, or send a magnet link?"
+        hdr = (
+            f"🔎 Releases found for <b>{html.escape(title)} ({year})</b>:\n\n"
+            if movie.get("hasFile")
+            else f"⚠️ No <b>Italian 1080p</b> release found for <b>{html.escape(title)} ({year})</b>.\n\nAvailable fallbacks:\n"
         )
+        body = f"{hdr}{details}\n\nDownload one of these, or try Smart ITA / Magnet?"
     else:
         body = (
             f"❌ No Italian or English releases found for <b>{html.escape(title)} ({year})</b>.\n\n"
-            f"You can paste a magnet link to download it via qBittorrent, or cancel:"
+            f"You can try Smart ITA, paste a magnet link, or cancel:"
         )
-    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    kb = InlineKeyboardMarkup(rows)
+    _flows(ctx)[fid]["fallback_text"] = body
+    _flows(ctx)[fid]["fallback_markup"] = kb
+    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
-async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any]):
+async def _handle_pick_film(q, ctx, u, item: dict[str, Any], user_query: str = ""):
     title = item.get("title", "?")
     year = item.get("year") or "?"
-    tvdb_id = item.get("tvdbId")
-    series_type = "anime" if kind == "anime" else "standard"
+    tmdb_id = item.get("tmdbId")
     await q.edit_message_text(
-        f"🔎 Checking Sonarr releases for <b>{html.escape(title)} ({year})</b> ({series_type})...",
+        f"🔎 Checking Radarr for <b>{html.escape(title)} ({year})</b>...",
         parse_mode=ParseMode.HTML,
     )
-    series, newly_added = await media.ensure_series(tvdb_id, series_type=series_type, profile_id=1)
-    ep, rels = await media.probe_series_releases(series["id"])
-    buckets = classify_releases(rels, is_series=True)
-    ep_tag = f"S{ep['seasonNumber']:02d}E{ep['episodeNumber']:02d}" if ep else "S01E01"
-
-    # Auto-grab ONLY if Italian + 1080p is found
-    if buckets["italian_1080p"]:
-        best = buckets["italian_1080p"][0]
-        await media.grab_series_release(best["guid"], best["indexerId"])
-        log.info("GRAB SERIES (auto ITA 1080p) user=%s title=%r rel=%r", u.id, title, best.get("title"))
+    movie, newly_added = await media.ensure_movie(tmdb_id, profile_id=1)
+    if movie.get("hasFile"):
+        movie = await media.get_movie(movie["id"])
         fid = _new_flow(
             ctx,
             u.id,
-            step="series_more",
-            series_id=series["id"],
+            step="library_movie",
+            movie_id=movie["id"],
+            movie=movie,
+            item=item,
+            user_query=user_query,
             newly_added=False,
+            category="movies",
+            cancel_action="done",
             title=f"{title} ({year})",
         )
-        kb = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("🔍 Search Season 1", callback_data=f"dl:ssearch:{fid}:1"),
-                InlineKeyboardButton("🔍 Search All", callback_data=f"dl:ssearch:{fid}:all"),
-            ],
-            [InlineKeyboardButton("✅ Keep just this", callback_data=f"dl:done:{fid}")],
-        ])
-        await q.edit_message_text(
-            f"✅ <b>Downloading (Italian 1080p)</b> for <b>{html.escape(title)} ({year})</b> ({ep_tag})\n"
-            f"<code>{html.escape(best.get('title', '?'))}</code>\n"
-            f"<i>{html.escape(release_summary(best))}</i>\n\n"
-            f"Also trigger Sonarr search for more episodes?",
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb,
-        )
+        text, kb = render_movie_library_card(fid, movie)
+        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
 
-    # Fallback: ask user before grabbing any non-1080p or non-Italian release
+    await _search_film_releases_flow(q, ctx, u, movie, newly_added, item, user_query=user_query)
+
+
+async def _show_series_release_fallback(
+    q,
+    ctx,
+    u,
+    flow: dict[str, Any],
+    fid: str,
+    rels: list[dict[str, Any]],
+    scope_desc: str,
+    scope_label: str = "",
+    auto_grab_ita_1080: bool = True,
+):
+    series = flow["series"]
+    title = series.get("title", "?")
+    year = series.get("year") or "?"
+    buckets = classify_releases(rels, is_series=True)
+
+    if auto_grab_ita_1080 and buckets["italian_1080p"]:
+        best = buckets["italian_1080p"][0]
+        await media.grab_series_release(best["guid"], best["indexerId"])
+        log.info("GRAB SERIES (auto ITA 1080p, %s) user=%s title=%r rel=%r", scope_desc, u.id, title, best.get("title"))
+        await q.edit_message_text(
+            f"✅ <b>Downloading (Italian 1080p)</b> for <b>{html.escape(title)} ({year})</b> ({html.escape(scope_desc)})\n"
+            f"<code>{html.escape(best.get('title', '?'))}</code>\n"
+            f"<i>{html.escape(release_summary(best))}</i>",
+            parse_mode=ParseMode.HTML,
+        )
+        _flows(ctx).pop(fid, None)
+        return
+
     options: list[tuple[str, str, dict[str, Any]]] = []
+    if buckets["italian_1080p"]:
+        r = buckets["italian_1080p"][0]
+        options.append(("it_1080", f"🇮🇹 Italian 1080p ({release_summary(r)})", r))
     if buckets["italian_other"]:
         r = buckets["italian_other"][0]
         options.append(("it_oth", f"🇮🇹 Italian ({release_summary(r)})", r))
@@ -619,41 +734,354 @@ async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any]):
         r = buckets["alt_other"][0]
         options.append(("alt_oth", f"🌐 Other ({release_summary(r)})", r))
 
-    fid = _new_flow(
-        ctx,
-        u.id,
-        step="fallback_series",
-        series_id=series["id"],
-        newly_added=newly_added,
-        category="tv",
-        cancel_action="cancels",
-        title=f"{title} ({year})",
-        options={k: r for k, _, r in options},
-    )
+    flow["options"] = {k: r for k, _, r in options}
+    flow["search_meta"] = {
+        **flow.get("search_meta", {}),
+        "scope_label": scope_label,
+    }
+    flow["ts"] = time.monotonic()
+
     rows = [[InlineKeyboardButton(label[:60], callback_data=f"dl:grabs:{fid}:{k}")] for k, label, _ in options]
-    rows.append([
-        InlineKeyboardButton("🔍 Search Season 1", callback_data=f"dl:ssearch:{fid}:1"),
-        InlineKeyboardButton("🔍 Search All", callback_data=f"dl:ssearch:{fid}:all"),
-    ])
-    rows.append([
-        InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
-        InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}"),
-    ])
+    if smart.enabled:
+        rows.append([
+            InlineKeyboardButton(
+                f"🔎 Smart ITA ({scope_label})" if scope_label else "🔎 Smart ITA",
+                callback_data=f"dl:smart:{fid}",
+            ),
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+        ])
+        rows.append([
+            InlineKeyboardButton("⬅️ Scope", callback_data=f"dl:scope:{fid}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}"),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+            InlineKeyboardButton("⬅️ Scope", callback_data=f"dl:scope:{fid}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancels:{fid}"),
+        ])
+
     if options:
         details = "\n".join(
             f"• <b>{html.escape(label)}</b>\n  <code>{html.escape(r.get('title', '?')[:90])}</code>"
             for _, label, r in options
         )
         body = (
-            f"⚠️ No <b>Italian 1080p</b> release found for <b>{html.escape(title)} ({year})</b> (checked {ep_tag}).\n\n"
+            f"⚠️ No <b>Italian 1080p</b> release found for <b>{html.escape(title)} ({year})</b> ({html.escape(scope_desc)}).\n\n"
             f"Available fallbacks:\n{details}\n\nWhat would you like to do?"
         )
     else:
         body = (
-            f"⚠️ No Italian, English, or Japanese releases found for <b>{html.escape(title)} ({year})</b> ({ep_tag}).\n\n"
-            f"You can still trigger a Sonarr season/series search or cancel:"
+            f"⚠️ No Italian, English, or Japanese releases found in Sonarr for <b>{html.escape(title)} ({year})</b> ({html.escape(scope_desc)}).\n\n"
+            f"Try <b>Smart ITA</b>, paste a magnet link, or pick another scope:"
         )
-    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    kb = InlineKeyboardMarkup(rows)
+    flow["fallback_text"] = body
+    flow["fallback_markup"] = kb
+    await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _refresh_series_flow(flow: dict[str, Any]) -> None:
+    sid = flow["series_id"]
+    series = await media.get_series(sid)
+    episodes = await media.get_series_episodes(sid)
+    ep_files = await media.get_series_episode_files(sid)
+    ep_files_by_id = {int(ef["id"]): ef for ef in ep_files if ef.get("id")}
+    flow["series"] = series
+    flow["episodes"] = episodes
+    flow["ep_files"] = ep_files
+    flow["ep_files_by_id"] = ep_files_by_id
+    flow["seasons"] = _season_breakdown(episodes, ep_files_by_id)
+    flow["ts"] = time.monotonic()
+
+
+async def _handle_pick_series(q, ctx, u, kind: str, item: dict[str, Any], user_query: str = ""):
+    title = item.get("title", "?")
+    year = item.get("year") or "?"
+    tvdb_id = item.get("tvdbId")
+    series_type = "anime" if kind == "anime" else "standard"
+    await q.edit_message_text(
+        f"🔎 Checking Sonarr for <b>{html.escape(title)} ({year})</b> ({series_type})...",
+        parse_mode=ParseMode.HTML,
+    )
+    series, newly_added = await media.ensure_series(tvdb_id, series_type=series_type, profile_id=1)
+    episodes = await media.get_series_episodes(series["id"])
+    ep_files = await media.get_series_episode_files(series["id"])
+    ep_files_by_id = {int(ef["id"]): ef for ef in ep_files if ef.get("id")}
+    seasons = _season_breakdown(episodes, ep_files_by_id)
+
+    fid = _new_flow(
+        ctx,
+        u.id,
+        step="series_hub",
+        kind=kind,
+        series_id=series["id"],
+        series=series,
+        episodes=episodes,
+        ep_files=ep_files,
+        ep_files_by_id=ep_files_by_id,
+        seasons=seasons,
+        selected_seasons=set(),
+        selected_eps=set(),
+        ep_season=None,
+        ep_page=0,
+        epman_season=None,
+        epman_page=0,
+        newly_added=newly_added,
+        category="tv",
+        cancel_action="cancels",
+        title=f"{title} ({year})",
+        options={},
+        search_meta={
+            "kind": kind,
+            "title": title,
+            "year": item.get("year") or series.get("year"),
+            "user_query": user_query,
+            "original_title": item.get("originalTitle") or "",
+            "original_language": ((item.get("originalLanguage") or {}).get("name") or ""),
+            "imdb_id": item.get("imdbId") or series.get("imdbId") or "",
+            "studio": item.get("network") or series.get("network") or "",
+            "scope_label": "",
+        },
+    )
+
+    if ep_files:
+        text, kb = render_series_library_card(fid, series, episodes, ep_files)
+    else:
+        text, kb = render_scope_menu(fid, series, seasons, has_existing=False)
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+def _format_release_banner(stats: dict[str, Any]) -> str:
+    ri = stats.get("release_info") or {}
+    ita = ri.get("ita_dub") or ""
+    eng = ri.get("eng_dub") or ""
+    note = (ri.get("release_note") or "").strip()
+    if not (ita or eng or note):
+        return ""
+    ita_map = {
+        "yes": "✅ Yes",
+        "sub_only": "📝 SUB-only (no dub)",
+        "no": "❌ No dub",
+        "unreleased": "⏳ Not released yet",
+        "unknown": "❓ Unknown",
+    }
+    eng_map = {"yes": "✅ Yes", "no": "❌ No", "unknown": "❓ Unknown"}
+    parts = []
+    if ita:
+        parts.append(f"🇮🇹 ITA dub: <b>{ita_map.get(ita, ita)}</b>")
+    if eng and eng != "unknown":
+        parts.append(f"🇬🇧 ENG audio: <b>{eng_map.get(eng, eng)}</b>")
+    out = []
+    if parts:
+        out.append("ℹ️ " + " · ".join(parts))
+    if note:
+        out.append(f"<i>{html.escape(note)}</i>")
+    return "\n".join(out) + "\n" if out else ""
+
+
+def _render_smart_results(
+    fid: str,
+    flow: dict[str, Any],
+    title: str,
+    results: list[Any],
+    stats: dict[str, Any],
+    verified: bool = False,
+) -> tuple[str, InlineKeyboardMarkup]:
+    cancel_act = flow.get("cancel_action", "cancel")
+    nav_row = []
+    if flow.get("fallback_text") and flow.get("fallback_markup"):
+        nav_row.append(InlineKeyboardButton("⬅️ Back", callback_data=f"dl:smartback:{fid}"))
+    nav_row.append(InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"))
+    banner = _format_release_banner(stats)
+
+    if not results:
+        rows: list[list[InlineKeyboardButton]] = []
+        orig_pool = stats.get("original_pool") or []
+        if stats.get("ita_absent"):
+            if orig_pool:
+                rows.append([
+                    InlineKeyboardButton(
+                        f"🌍 Show Original / ENG Releases ({len(orig_pool)})",
+                        callback_data=f"dl:smartorig:{fid}",
+                    )
+                ])
+            rows.append(nav_row)
+            rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
+            text = (
+                f"ℹ️ <b>No Italian dub available for {html.escape(title)}</b>\n\n"
+                + (f"{banner}\n" if banner else "")
+                + (
+                    "Stopped Italian search early — tap below if you still want English/original audio:"
+                    if orig_pool
+                    else "Stopped Italian search early. You can go back, paste a magnet link, or cancel:"
+                )
+            )
+            return text, InlineKeyboardMarkup(rows)
+
+        rows = [nav_row, [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")]]
+        text = (
+            f"❌ <b>Smart ITA</b> found no candidates for <b>{html.escape(title)}</b> "
+            f"<i>(checked {stats.get('unique_count', 0)} unique releases)</i>.\n\n"
+            + (f"{banner}\n" if banner else "")
+            + "You can go back, paste a magnet link, or cancel:"
+        )
+        return text, InlineKeyboardMarkup(rows)
+
+    if verified:
+        mode_tag = "🌐 AI Web-Verified"
+    elif stats.get("ai_used"):
+        mode_tag = "🤖 AI"
+    else:
+        mode_tag = "⚡ Heuristic"
+    ita_t = (stats.get("italian_title") or "").strip()
+    aka = f" / <i>{html.escape(ita_t)}</i>" if ita_t and ita_t.lower() != title.lower() else ""
+
+    lines = [
+        f"🔎 <b>Smart ITA ({mode_tag}) — {html.escape(title)}</b>{aka}",
+    ]
+    if banner:
+        lines.append(banner.rstrip())
+    lines.append("")
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, sr in enumerate(results):
+        num = idx + 1
+        rel_title = str(sr.release.get("title") or "?")
+        lines.append(
+            f"{num}. <b>{html.escape(format_smart_summary(sr))}</b>\n"
+            f"   <code>{html.escape(rel_title[:110])}</code>"
+        )
+        rows.append([
+            InlineKeyboardButton(
+                smart_button_label(num, sr),
+                callback_data=f"dl:smartgrab:{fid}:{idx}",
+            )
+        ])
+
+    has_uncertain = any(sr.tier in ("probable", "trap") for sr in results)
+    if smart.deep_verify_enabled and has_uncertain and not verified:
+        rows.append([InlineKeyboardButton("🌐 Deep Verify Audio (Web)", callback_data=f"dl:smartverify:{fid}")])
+    rows.append(nav_row)
+    rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"dl:{cancel_act}:{fid}")])
+    lines.append("\n<i>🇮🇹 Confirmed ITA · 🟡 MULTi · 🌍 Original audio · ⚠️ Trap / SUB-only</i>")
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def _handle_smart_search(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
+    meta = flow.get("search_meta") or {}
+    title = str(meta.get("title") or flow.get("title") or "?")
+    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
+    year = meta.get("year")
+    user_query = str(meta.get("user_query") or "")
+
+    flow["ts"] = time.monotonic()
+    await q.edit_message_text(
+        f"🔎 Running Smart ITA search for <b>{html.escape(title)}</b>...",
+        parse_mode=ParseMode.HTML,
+    )
+
+    async def on_status(msg_text: str):
+        try:
+            await q.edit_message_text(
+                f"{html.escape(msg_text)}\n<b>{html.escape(title)}</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+    results, stats = await smart.search(
+        kind=kind,
+        title=title,
+        year=year,
+        user_query=user_query,
+        limit=5,
+        on_status=on_status,
+        original_title=str(meta.get("original_title") or ""),
+        original_language=str(meta.get("original_language") or ""),
+        imdb_id=str(meta.get("imdb_id") or ""),
+        studio=str(meta.get("studio") or ""),
+        scope_label=str(meta.get("scope_label") or ""),
+    )
+    flow["ts"] = time.monotonic()
+    flow["smart_results"] = results
+    flow["smart_stats"] = stats
+
+    text, kb = _render_smart_results(fid, flow, title, results, stats, verified=False)
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _handle_smart_verify(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any]):
+    results = flow.get("smart_results") or []
+    meta = flow.get("search_meta") or {}
+    title = str(meta.get("title") or flow.get("title") or "?")
+    kind = str(meta.get("kind") or ("film" if flow.get("category") == "movies" else "tv"))
+    year = meta.get("year")
+    stats = flow.get("smart_stats") or {}
+
+    if not results:
+        await q.edit_message_text("⏳ Results expired.")
+        return
+    flow["ts"] = time.monotonic()
+    await q.edit_message_text(
+        f"🌐 Verifying MULTi / uncertain audio tracks via web search for <b>{html.escape(title)}</b>...\n"
+        f"<i>(This takes ~20–40s)</i>",
+        parse_mode=ParseMode.HTML,
+    )
+    verified_results = await smart.verify_candidates(kind, title, year, results)
+    flow["ts"] = time.monotonic()
+    if verified_results:
+        flow["smart_results"] = verified_results
+        text, kb = _render_smart_results(fid, flow, title, verified_results, stats, verified=True)
+    else:
+        text, kb = _render_smart_results(fid, flow, title, results, stats, verified=False)
+        text = "⚠️ <i>Web verification timed out — showing previous results.</i>\n\n" + text
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _handle_smart_grab(q, ctx: ContextTypes.DEFAULT_TYPE, u, fid: str, flow: dict[str, Any], idx: int):
+    results = flow.get("smart_results") or []
+    if idx < 0 or idx >= len(results):
+        await q.edit_message_text("⏳ Option expired.")
+        return
+    sr = results[idx]
+    rel = sr.release
+    rel_title = str(rel.get("title") or "?")
+    category = flow.get("category", "movies")
+    title = flow.get("title", rel_title)
+
+    await q.edit_message_text(
+        f"⏳ Sending to qBittorrent (<code>{category}</code>)...\n<code>{html.escape(rel_title[:110])}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+    kind_res, payload = await smart.resolve_download(rel)
+    if kind_res == "magnet":
+        await media.add_magnet(str(payload), category=category)
+    else:
+        await media.add_torrent_bytes(bytes(payload), category=category)
+
+    _flows(ctx).pop(fid, None)
+    log.info(
+        "SMART GRAB user=%s category=%s tier=%s via=%s title=%r rel=%r",
+        u.id, category, sr.tier, kind_res, title, rel_title,
+    )
+    note = (
+        "Episode-order priority &amp; early Sonarr import will run automatically for TV packs."
+        if category == "tv"
+        else "Radarr will import it automatically once finished."
+    )
+    warn = (
+        "\n🌍 <i>Original audio (no Italian dub found — Bazarr can look for Italian subtitles).</i>"
+        if sr.tier == "original"
+        else ("\n⚠️ <i>Note: MULTi audio was not verified before grabbing.</i>" if sr.tier != "confirmed" else "")
+    )
+    await q.edit_message_text(
+        f"✅ <b>Queued in qBittorrent</b> (<code>{category}</code>)\n"
+        f"<b>{html.escape(title)}</b>\n"
+        f"<code>{html.escape(rel_title[:140])}</code>\n"
+        f"<i>{html.escape(format_smart_summary(sr))}</i>\n"
+        f"<i>{note}</i>{warn}",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 # ------------------------------------------------------- book /book flow (Shelfmark)
@@ -954,11 +1382,504 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             idx = int(parts[3])
             item = flow["items"][idx]
             kind = flow["kind"]
+            user_query = flow.get("user_query", "")
             _flows(ctx).pop(fid, None)
             if kind == "film":
-                await _handle_pick_film(q, ctx, u, item)
+                await _handle_pick_film(q, ctx, u, item, user_query=user_query)
             else:
-                await _handle_pick_series(q, ctx, u, kind, item)
+                await _handle_pick_series(q, ctx, u, kind, item, user_query=user_query)
+            return
+        if action == "smart":
+            if not smart.enabled:
+                await q.edit_message_text("⚠️ Smart ITA search is disabled.")
+                return
+            await _handle_smart_search(q, ctx, u, fid, flow)
+            return
+        if action == "smartverify":
+            if not smart.deep_verify_enabled:
+                await q.edit_message_text("⚠️ Deep Verify is disabled.")
+                return
+            await _handle_smart_verify(q, ctx, u, fid, flow)
+            return
+        if action == "smartorig":
+            stats = flow.get("smart_stats") or {}
+            orig_pool = stats.get("original_pool") or []
+            if not orig_pool:
+                await q.edit_message_text("⏳ Original release list expired.")
+                return
+            meta = flow.get("search_meta") or {}
+            title = str(meta.get("title") or flow.get("title") or "?")
+            flow["smart_results"] = orig_pool
+            flow["ts"] = time.monotonic()
+            text, kb = _render_smart_results(fid, flow, title, orig_pool, {**stats, "ita_absent": False}, verified=False)
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "smartback":
+            fb_text = flow.get("fallback_text")
+            fb_kb = flow.get("fallback_markup")
+            if not fb_text or not fb_kb:
+                await q.edit_message_text("⏳ Previous menu expired.")
+                return
+            flow["ts"] = time.monotonic()
+            await q.edit_message_text(fb_text, parse_mode=ParseMode.HTML, reply_markup=fb_kb)
+            return
+        if action == "smartgrab" and len(parts) == 4:
+            if not smart.enabled:
+                await q.edit_message_text("⚠️ Smart ITA search is disabled.")
+                return
+            await _handle_smart_grab(q, ctx, u, fid, flow, int(parts[3]))
+            return
+        # ---------------------------------- Library Info & 2-step Delete flows
+        if action == "libback":
+            flow["ts"] = time.monotonic()
+            if flow.get("movie_id") and flow.get("movie"):
+                text, kb = render_movie_library_card(fid, flow["movie"])
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            elif flow.get("series_id"):
+                await _refresh_series_flow(flow)
+                if flow["ep_files"]:
+                    text, kb = render_series_library_card(fid, flow["series"], flow["episodes"], flow["ep_files"])
+                else:
+                    text, kb = render_scope_menu(fid, flow["series"], flow["seasons"], has_existing=False)
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "msearch":
+            movie = flow["movie"]
+            item = flow.get("item") or movie
+            uq = flow.get("user_query", "")
+            _flows(ctx).pop(fid, None)
+            await _search_film_releases_flow(q, ctx, u, movie, False, item, user_query=uq)
+            return
+        if action == "delm":
+            flow["ts"] = time.monotonic()
+            text, kb = render_movie_delete_confirm(fid, flow["movie"])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "delm_ok":
+            movie = flow["movie"]
+            _flows(ctx).pop(fid, None)
+            sz = fmt_size((movie.get("movieFile") or {}).get("size") or 0)
+            await media.delete_movie(movie["id"], delete_files=True)
+            log.info("DELETE FILM user=%s id=%s title=%r size=%s", u.id, movie["id"], flow["title"], sz)
+            await q.edit_message_text(
+                f"🗑️ <b>Deleted film</b>: <b>{html.escape(flow['title'])}</b> ({sz})\n"
+                f"<i>Removed from Radarr &amp; library (qBittorrent untouched).</i>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        if action == "dels":
+            flow["ts"] = time.monotonic()
+            text, kb = render_series_delete_confirm(fid, flow["series"], flow.get("ep_files") or [])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "dels_ok":
+            series = flow["series"]
+            ef_count = len(flow.get("ep_files") or [])
+            total_sz = fmt_size(sum(int(ef.get("size") or 0) for ef in (flow.get("ep_files") or [])))
+            _flows(ctx).pop(fid, None)
+            await media.delete_series(series["id"], delete_files=True)
+            log.info("DELETE SERIES user=%s id=%s title=%r files=%d size=%s", u.id, series["id"], flow["title"], ef_count, total_sz)
+            await q.edit_message_text(
+                f"🗑️ <b>Deleted entire series</b>: <b>{html.escape(flow['title'])}</b> ({ef_count} files · {total_sz})\n"
+                f"<i>Removed from Sonarr &amp; library (qBittorrent untouched).</i>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        if action == "epman":
+            await _refresh_series_flow(flow)
+            have_seasons = [s for s in flow["seasons"] if s["have"] > 0]
+            if not have_seasons:
+                text, kb = render_scope_menu(fid, flow["series"], flow["seasons"], has_existing=False)
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                return
+            if len(have_seasons) == 1:
+                flow["epman_season"] = have_seasons[0]["season"]
+                flow["epman_page"] = 0
+                text, kb = render_epman_list(
+                    fid, flow["series"], have_seasons[0], flow["ep_files_by_id"], page=0, multi_season=False
+                )
+            else:
+                text, kb = render_epman_seasons(fid, flow["series"], flow["seasons"])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "epm_s" and len(parts) == 4:
+            sn = int(parts[3])
+            flow["epman_season"] = sn
+            flow["epman_page"] = 0
+            flow["ts"] = time.monotonic()
+            have_seasons = [s for s in flow["seasons"] if s["have"] > 0]
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if not s_info or s_info["have"] == 0:
+                await _refresh_series_flow(flow)
+                text, kb = render_series_library_card(fid, flow["series"], flow["episodes"], flow["ep_files"])
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                return
+            text, kb = render_epman_list(
+                fid, flow["series"], s_info, flow["ep_files_by_id"], page=0, multi_season=len(have_seasons) > 1
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "epm_p" and len(parts) == 4:
+            flow["epman_page"] = int(parts[3])
+            flow["ts"] = time.monotonic()
+            sn = flow.get("epman_season")
+            have_seasons = [s for s in flow["seasons"] if s["have"] > 0]
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if not s_info:
+                await q.edit_message_text("⏳ Menu expired.")
+                return
+            text, kb = render_epman_list(
+                fid, flow["series"], s_info, flow["ep_files_by_id"],
+                page=flow["epman_page"], multi_season=len(have_seasons) > 1,
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "epm_i" and len(parts) == 4:
+            ep_id = int(parts[3])
+            flow["ts"] = time.monotonic()
+            ep = next((e for e in flow["episodes"] if int(e["id"]) == ep_id), None)
+            ef = flow["ep_files_by_id"].get(int(ep.get("episodeFileId") or 0)) if ep else None
+            if not ep or not ef:
+                await q.edit_message_text("⚠️ Episode file not found.")
+                return
+            text, kb = render_episode_detail(fid, flow["series"], ep, ef)
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "dele" and len(parts) == 4:
+            ep_id = int(parts[3])
+            flow["ts"] = time.monotonic()
+            ep = next((e for e in flow["episodes"] if int(e["id"]) == ep_id), None)
+            ef = flow["ep_files_by_id"].get(int(ep.get("episodeFileId") or 0)) if ep else None
+            if not ep or not ef:
+                await q.edit_message_text("⚠️ Episode file not found.")
+                return
+            text, kb = render_episode_delete_confirm(fid, flow["series"], ep, ef)
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "dele_ok" and len(parts) == 4:
+            ep_id = int(parts[3])
+            ep = next((e for e in flow["episodes"] if int(e["id"]) == ep_id), None)
+            ef = flow["ep_files_by_id"].get(int(ep.get("episodeFileId") or 0)) if ep else None
+            if not ep or not ef:
+                await q.edit_message_text("⚠️ Episode file already deleted.")
+                return
+            sn, en = int(ep.get("seasonNumber", 0)), int(ep.get("episodeNumber", 0))
+            sz = fmt_size(ef.get("size") or 0)
+            await media.delete_episode_and_unmonitor(ep_id, int(ef["id"]))
+            log.info("DELETE EPISODE user=%s series=%r S%02dE%02d size=%s", u.id, flow["title"], sn, en, sz)
+            await _refresh_series_flow(flow)
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if s_info and s_info["have"] > 0:
+                have_seasons = [s for s in flow["seasons"] if s["have"] > 0]
+                text, kb = render_epman_list(
+                    fid, flow["series"], s_info, flow["ep_files_by_id"],
+                    page=flow.get("epman_page", 0), multi_season=len(have_seasons) > 1,
+                )
+                text = f"🗑️ <b>Deleted S{sn:02d}E{en:02d}</b> ({sz}, unmonitored).\n\n" + text
+            elif flow["ep_files"]:
+                text, kb = render_series_library_card(fid, flow["series"], flow["episodes"], flow["ep_files"])
+                text = f"🗑️ <b>Deleted S{sn:02d}E{en:02d}</b> ({sz}, unmonitored).\n\n" + text
+            else:
+                text = f"🗑️ <b>Deleted S{sn:02d}E{en:02d}</b> ({sz}, unmonitored). No files left for this series."
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close", callback_data=f"dl:done:{fid}")]])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "delsn" and len(parts) == 4:
+            sn = int(parts[3])
+            flow["ts"] = time.monotonic()
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if not s_info or s_info["have"] == 0:
+                await q.edit_message_text("⚠️ No downloaded files in that season.")
+                return
+            text, kb = render_season_delete_confirm(fid, flow["series"], s_info)
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "delsn_ok" and len(parts) == 4:
+            sn = int(parts[3])
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if not s_info or s_info["have"] == 0:
+                await q.edit_message_text("⚠️ Season already empty.")
+                return
+            ef_ids = [int(e["episodeFileId"]) for e in s_info["episodes"] if e.get("hasFile") and e.get("episodeFileId")]
+            sz = fmt_size(s_info["bytes"])
+            cnt = await media.delete_season_files_and_unmonitor(flow["series_id"], sn, ef_ids)
+            log.info("DELETE SEASON user=%s series=%r S%02d files=%d size=%s", u.id, flow["title"], sn, cnt, sz)
+            await _refresh_series_flow(flow)
+            if flow["ep_files"]:
+                text, kb = render_series_library_card(fid, flow["series"], flow["episodes"], flow["ep_files"])
+                text = f"🗑️ <b>Deleted S{sn:02d}</b> ({cnt} files · {sz}, unmonitored).\n\n" + text
+            else:
+                text = f"🗑️ <b>Deleted S{sn:02d}</b> ({cnt} files · {sz}, unmonitored). No files left for this series."
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close", callback_data=f"dl:done:{fid}")]])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        # ---------------------------------- Granular TV/Anime Download Scope
+        if action == "scope":
+            flow["ts"] = time.monotonic()
+            text, kb = render_scope_menu(
+                fid, flow["series"], flow["seasons"], has_existing=bool(flow.get("ep_files"))
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "sc_all":
+            flow["ts"] = time.monotonic()
+            reg_seasons = {s["season"] for s in flow["seasons"] if s["season"] >= 1}
+            if reg_seasons:
+                await media.set_seasons_monitored(flow["series_id"], reg_seasons)
+            await q.edit_message_text(
+                f"🔎 Checking Sonarr releases for <b>{html.escape(flow['title'])}</b> (entire series)...",
+                parse_mode=ParseMode.HTML,
+            )
+            ep, rels = await media.probe_series_releases(flow["series_id"])
+            if len(reg_seasons) > 1:
+                await media.trigger_series_search(flow["series_id"], season_number=None)
+            await _show_series_release_fallback(
+                q, ctx, u, flow, fid, rels,
+                scope_desc="Entire Series",
+                scope_label="",
+                auto_grab_ita_1080=not bool(flow.get("ep_files")),
+            )
+            return
+        if action == "sc_seas":
+            flow["ts"] = time.monotonic()
+            text, kb = render_season_picker(
+                fid, flow["series"], flow["seasons"], flow["selected_seasons"], smart_enabled=smart.enabled
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "stog" and len(parts) == 4:
+            sn = int(parts[3])
+            flow["ts"] = time.monotonic()
+            sel = flow["selected_seasons"]
+            if sn in sel:
+                sel.remove(sn)
+            else:
+                sel.add(sn)
+            text, kb = render_season_picker(
+                fid, flow["series"], flow["seasons"], sel, smart_enabled=smart.enabled
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "sgo":
+            sel = sorted(flow.get("selected_seasons") or [])
+            if not sel:
+                return
+            flow["ts"] = time.monotonic()
+            if flow.get("newly_added"):
+                await media.set_seasons_monitored(flow["series_id"], set(sel))
+            else:
+                # Keep already-monitored seasons + ensure newly requested ones are monitored
+                cur_mon = {s["seasonNumber"] for s in (flow["series"].get("seasons") or []) if s.get("monitored")}
+                await media.set_seasons_monitored(flow["series_id"], cur_mon | set(sel))
+
+            if len(sel) == 1:
+                sn = sel[0]
+                await q.edit_message_text(
+                    f"🔎 Searching Sonarr for <b>{html.escape(flow['title'])} — S{sn:02d}</b>...",
+                    parse_mode=ParseMode.HTML,
+                )
+                rels = await media.search_season_releases(flow["series_id"], sn)
+                await _show_series_release_fallback(
+                    q, ctx, u, flow, fid, rels,
+                    scope_desc=f"Season {sn:02d}",
+                    scope_label=f"S{sn:02d}",
+                    auto_grab_ita_1080=True,
+                )
+                return
+
+            # Multiple seasons selected: trigger SeasonSearch for each + offer Smart ITA
+            for sn in sel:
+                await media.trigger_series_search(flow["series_id"], season_number=sn)
+            scope_lbl = build_scope_label(seasons=sel)
+            flow["search_meta"] = {**flow.get("search_meta", {}), "scope_label": scope_lbl}
+            log.info("SONARR MULTI-SEASON SEARCH user=%s title=%r seasons=%s", u.id, flow["title"], sel)
+            s_str = ", ".join(f"S{s:02d}" for s in sel)
+            rows = []
+            if smart.enabled:
+                rows.append([InlineKeyboardButton(f"🔎 Smart ITA ({scope_lbl})", callback_data=f"dl:smart:{fid}")])
+            rows.append([InlineKeyboardButton("✅ Done", callback_data=f"dl:done:{fid}")])
+            body = (
+                f"🔍 <b>Triggered Sonarr search</b> for <b>{html.escape(flow['title'])}</b> ({s_str}).\n"
+                f"<i>Selected seasons are monitored; Sonarr will grab matching releases automatically.</i>"
+            )
+            kb = InlineKeyboardMarkup(rows)
+            flow["fallback_text"] = body
+            flow["fallback_markup"] = kb
+            await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "ssmart":
+            sel = sorted(flow.get("selected_seasons") or [])
+            if not sel or not smart.enabled:
+                return
+            scope_lbl = build_scope_label(seasons=sel)
+            flow["search_meta"] = {**flow.get("search_meta", {}), "scope_label": scope_lbl}
+            text, kb = render_season_picker(
+                fid, flow["series"], flow["seasons"], set(sel), smart_enabled=smart.enabled
+            )
+            flow["fallback_text"] = text
+            flow["fallback_markup"] = kb
+            await _handle_smart_search(q, ctx, u, fid, flow)
+            return
+        if action == "sc_eps":
+            flow["ts"] = time.monotonic()
+            reg_seasons = [s for s in flow["seasons"] if s["season"] >= 1]
+            if not reg_seasons:
+                await q.edit_message_text("⚠️ No regular seasons found for this series.")
+                return
+            if len(reg_seasons) == 1:
+                flow["ep_season"] = reg_seasons[0]["season"]
+                flow["selected_eps"] = set()
+                flow["ep_page"] = 0
+                text, kb = render_episode_picker(
+                    fid, flow["series"], reg_seasons[0], flow["selected_eps"],
+                    page=0, smart_enabled=smart.enabled, multi_season=False,
+                )
+            else:
+                text, kb = render_ep_season_chooser(fid, flow["series"], flow["seasons"])
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "eppick_s" and len(parts) == 4:
+            sn = int(parts[3])
+            flow["ep_season"] = sn
+            flow["selected_eps"] = set()
+            flow["ep_page"] = 0
+            flow["ts"] = time.monotonic()
+            reg_seasons = [s for s in flow["seasons"] if s["season"] >= 1]
+            s_info = next((s for s in reg_seasons if s["season"] == sn), None)
+            if not s_info:
+                await q.edit_message_text("⚠️ Season not found.")
+                return
+            text, kb = render_episode_picker(
+                fid, flow["series"], s_info, flow["selected_eps"],
+                page=0, smart_enabled=smart.enabled, multi_season=len(reg_seasons) > 1,
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "etog" and len(parts) == 4:
+            en = int(parts[3])
+            flow["ts"] = time.monotonic()
+            sel = flow["selected_eps"]
+            if en in sel:
+                sel.remove(en)
+            else:
+                sel.add(en)
+            sn = flow.get("ep_season")
+            reg_seasons = [s for s in flow["seasons"] if s["season"] >= 1]
+            s_info = next((s for s in reg_seasons if s["season"] == sn), None)
+            if not s_info:
+                return
+            text, kb = render_episode_picker(
+                fid, flow["series"], s_info, sel,
+                page=flow.get("ep_page", 0), smart_enabled=smart.enabled, multi_season=len(reg_seasons) > 1,
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "epage" and len(parts) == 4:
+            flow["ep_page"] = int(parts[3])
+            flow["ts"] = time.monotonic()
+            sn = flow.get("ep_season")
+            reg_seasons = [s for s in flow["seasons"] if s["season"] >= 1]
+            s_info = next((s for s in reg_seasons if s["season"] == sn), None)
+            if not s_info:
+                return
+            text, kb = render_episode_picker(
+                fid, flow["series"], s_info, flow["selected_eps"],
+                page=flow["ep_page"], smart_enabled=smart.enabled, multi_season=len(reg_seasons) > 1,
+            )
+            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "erange":
+            sn = flow.get("ep_season")
+            if sn is None:
+                return
+            flow["ts"] = time.monotonic()
+            _awaiting(ctx)[u.id] = {
+                "mode": "ep_range",
+                "fid": fid,
+                "season": sn,
+                "ts": time.monotonic(),
+            }
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"dl:epage:{fid}:{flow.get('ep_page', 0)}")]])
+            await q.edit_message_text(
+                f"⌨️ Type the episode numbers or ranges for <b>{html.escape(flow['title'])} — S{sn:02d}</b>\n"
+                f"<i>Examples: <code>1-5, 8, 12</code> or <code>all</code></i>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+            )
+            return
+        if action == "ego":
+            sn = flow.get("ep_season")
+            sel = sorted(flow.get("selected_eps") or [])
+            if sn is None or not sel:
+                return
+            flow["ts"] = time.monotonic()
+            s_info = next((s for s in flow["seasons"] if s["season"] == sn), None)
+            if not s_info:
+                return
+            ep_objs = [e for e in s_info["episodes"] if int(e.get("episodeNumber", 0)) in sel]
+            ep_ids = [int(e["id"]) for e in ep_objs]
+            if not ep_ids:
+                return
+            # Monitor selected episodes (if newly added series, unmonitor all other seasons first)
+            if flow.get("newly_added"):
+                await media.set_seasons_monitored(flow["series_id"], {sn})
+                other_ids = [int(e["id"]) for e in s_info["episodes"] if int(e["id"]) not in ep_ids]
+                if other_ids:
+                    await media.set_episodes_monitored(other_ids, monitored=False)
+            await media.set_episodes_monitored(ep_ids, monitored=True)
+
+            if len(ep_objs) == 1:
+                ep = ep_objs[0]
+                en = int(ep["episodeNumber"])
+                ep_tag = f"S{sn:02d}E{en:02d}"
+                await q.edit_message_text(
+                    f"🔎 Searching Sonarr for <b>{html.escape(flow['title'])} — {ep_tag}</b>...",
+                    parse_mode=ParseMode.HTML,
+                )
+                rels = await media.search_episode_releases(int(ep["id"]))
+                await _show_series_release_fallback(
+                    q, ctx, u, flow, fid, rels,
+                    scope_desc=ep_tag,
+                    scope_label=ep_tag,
+                    auto_grab_ita_1080=True,
+                )
+                return
+
+            await media.trigger_episodes_search(ep_ids)
+            scope_lbl = build_scope_label(season=sn, ep_nums=sel)
+            flow["search_meta"] = {**flow.get("search_meta", {}), "scope_label": scope_lbl}
+            log.info("SONARR MULTI-EP SEARCH user=%s title=%r S%02d eps=%s", u.id, flow["title"], sn, sel)
+            ep_str = ", ".join(f"E{n:02d}" for n in sel[:10]) + (f" (+{len(sel) - 10})" if len(sel) > 10 else "")
+            rows = []
+            if smart.enabled:
+                rows.append([InlineKeyboardButton(f"🔎 Smart ITA ({scope_lbl})", callback_data=f"dl:smart:{fid}")])
+            rows.append([InlineKeyboardButton("✅ Done", callback_data=f"dl:done:{fid}")])
+            body = (
+                f"🔍 <b>Triggered Sonarr search</b> for <b>{html.escape(flow['title'])} — S{sn:02d}</b> ({ep_str}).\n"
+                f"<i>Selected {len(sel)} episode(s) are monitored and queued for search.</i>"
+            )
+            kb = InlineKeyboardMarkup(rows)
+            flow["fallback_text"] = body
+            flow["fallback_markup"] = kb
+            await q.edit_message_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        if action == "esmart":
+            sn = flow.get("ep_season")
+            sel = sorted(flow.get("selected_eps") or [])
+            if sn is None or not sel or not smart.enabled:
+                return
+            scope_lbl = build_scope_label(season=sn, ep_nums=sel)
+            flow["search_meta"] = {**flow.get("search_meta", {}), "scope_label": scope_lbl}
+            reg_seasons = [s for s in flow["seasons"] if s["season"] >= 1]
+            s_info = next((s for s in reg_seasons if s["season"] == sn), None)
+            if s_info:
+                text, kb = render_episode_picker(
+                    fid, flow["series"], s_info, set(sel),
+                    page=flow.get("ep_page", 0), smart_enabled=smart.enabled, multi_season=len(reg_seasons) > 1,
+                )
+                flow["fallback_text"] = text
+                flow["fallback_markup"] = kb
+            await _handle_smart_search(q, ctx, u, fid, flow)
             return
         if action == "grabm" and len(parts) == 4:
             key = parts[3]
@@ -1028,7 +1949,7 @@ async def cb_download(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 return
             await _handle_pick_book(q, ctx, u, items[idx])
             return
-    except (ArrError, BookError) as e:
+    except (ArrError, BookError, SmartSearchError) as e:
         await q.edit_message_text(f"⚠️ Error: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
 
 
@@ -1042,6 +1963,38 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     aw = _awaiting(ctx).pop(u.id, None)
     if not aw:
         await cmd_help(update, ctx)
+        return
+
+    if aw.get("mode") == "ep_range":
+        fid = aw.get("fid", "")
+        flow = _flows(ctx).get(fid)
+        if not flow or flow.get("user_id") != u.id:
+            await reply(update, "⏳ That episode menu expired. Run /tv or /anime again.")
+            return
+        sn = aw.get("season")
+        reg_seasons = [s for s in flow.get("seasons", []) if s["season"] >= 1]
+        s_info = next((s for s in reg_seasons if s["season"] == sn), None)
+        if not s_info:
+            await reply(update, "⚠️ Season not found.")
+            return
+        valid_nums = {int(e.get("episodeNumber", 0)) for e in s_info["episodes"]}
+        picked = parse_number_selection(msg.text, valid_nums)
+        if not picked:
+            aw["ts"] = time.monotonic()
+            _awaiting(ctx)[u.id] = aw
+            await reply(
+                update,
+                f"⚠️ Couldn't parse any valid episode numbers for S{sn:02d} (valid: 1–{max(valid_nums) if valid_nums else 1}). "
+                f"Try e.g. <code>1-5, 8</code> or <code>all</code>.",
+            )
+            return
+        flow["selected_eps"] = set(picked)
+        flow["ts"] = time.monotonic()
+        text, kb = render_episode_picker(
+            fid, flow["series"], s_info, flow["selected_eps"],
+            page=flow.get("ep_page", 0), smart_enabled=smart.enabled, multi_season=len(reg_seasons) > 1,
+        )
+        await reply(update, text, reply_markup=kb)
         return
 
     if aw.get("mode") == "magnet":

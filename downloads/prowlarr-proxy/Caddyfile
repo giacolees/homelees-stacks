@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https off
+}
+
+# Read-only search/download proxy from arr-bot (telegram-bot) to Prowlarr.
+# Only GET /api/v1/search and GET /*/download are allowed; all write/admin paths return 403.
+:9696 {
+	@allowed {
+		method GET
+		path /api/v1/search /*/download
+	}
+	handle @allowed {
+		reverse_proxy http://prowlarr:9696 {
+			header_up Host prowlarr:9696
+		}
+	}
+	handle {
+		respond "Forbidden" 403
+	}
+}

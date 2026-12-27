@@ -169,6 +169,27 @@ services:
     cap_add: [NET_BIND_SERVICE]
     mem_limit: 32m
 
+  prowlarr-ro-proxy:
+    # Read-only proxy to Prowlarr for telegram-bot Smart ITA search (GET /api/v1/search + /*/download only; 403 for all else).
+    image: caddy:2.11.4-alpine
+    container_name: prowlarr-ro-proxy
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Rome
+      - XDG_DATA_HOME=/tmp
+      - XDG_CONFIG_HOME=/tmp
+    volumes:
+      - ./prowlarr-proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [default, arr-bot]
+    depends_on:
+      - prowlarr
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 32m
+
   # --- Indexer manager ---
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:2.6.5.5623-ls162

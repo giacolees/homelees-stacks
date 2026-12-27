@@ -107,20 +107,23 @@ Rollback = restore the previous tag and `up -d` again (old images are kept 7 day
   - Write commands require an active in-memory session (default 15 min, revocable via `/lock`).
   - If locked, the bot stores the pending command with a single-use 2-minute nonce and sends an `[🔓 Unlock & Run]` button pointing to `https://bot-auth.homelees.party/unlock?nonce=...` (NetBird + Authelia `two_factor` via Caddy -> loopback `127.0.0.1:8787` + `X-Bot-Auth-Secret` + 1-to-1 `TG_USER_MAP` check), then resumes the command and redirects back to Telegram.
   - Films, TV Series, and Anime auto-grab **only** when an **Italian + 1080p** release is found; otherwise the bot prompts with inline fallback buttons before grabbing.
-  - Books search **Shelfmark** (Anna's Archive / Direct Download, with LibGen switch and pagination), let you pick a specific edition/format, queue the download via VPN → Calibre-Web-Automated ingest, and update the message once the download completes or fails. No `DELETE` calls are ever issued.
+    - **Existing library items**: displays full `mediaInfo` (audio/subtitle tracks, video codec/resolution/HDR, runtime, size) and supports 2-step confirmed library-only deletion (film, entire series, season, or individual episode + unmonitor; qBittorrent remains add-only).
+    - **Granular TV/Anime downloads**: interactive scope picker for entire series, toggleable multi-season, or paginated episode selection (including typed ranges like `1-5, 8`).
+    - **Smart ITA (Hybrid AI)**: fallback button querying Prowlarr through read-only `prowlarr-ro-proxy` (isolating slow indexers), paired with a hardened host Unix-socket service (`homelees-agy-ranker.service`, `gemini-helium-low`, `InaccessiblePaths` secret isolation) for Italian/transliterated title discovery, ITA/ENG dub availability checks (early-stopping if no Italian dub exists, with opt-in original-audio view), candidate re-ranking, and on-demand **`🌐 Deep Verify`** web checks. Falls back gracefully to deterministic heuristics if unavailable. Lookups automatically retry once and fall back to the local Radarr/Sonarr library on transient upstream 5xx blips.
+  - Books search **Shelfmark** (Anna's Archive / Direct Download, with LibGen switch and pagination), let you pick a specific edition/format, queue the download via VPN → Calibre-Web-Automated ingest, and update the message once the download completes or fails.
 - Push alerts come from the host, not the bot: `tg-notify` (health check on
   change, backup failures, SMART, any failed homelees systemd unit via
   `notify-failure@.service` `OnFailure=` drop-ins), `homelees-image-updates`
   (new Docker image versions, 08:45), and
   `homelees-digest.timer` (daily report at 09:00).
-- Built locally (`Dockerfile`, `app/bot.py`, `app/auth.py`, `app/media.py`, `app/books.py`; base `python:3.13.17-slim-bookworm`,
+- Built locally (`Dockerfile`, `app/bot.py`, `app/auth.py`, `app/media.py`, `app/books.py`, `app/smart_search.py`, `app/library_flow.py`; base `python:3.13.17-slim-bookworm`,
   `python-telegram-bot==22.8`), image `homelees/telegram-bot:1.0.0`.
 - Docker access only through `tecnativa/docker-socket-proxy:0.3.0`
-  (`CONTAINERS=1`, everything else denied) on an `internal` network; Radarr, Sonarr, and `shelfmark-proxy` (a read-only `caddy:2.11.4-alpine` sidecar in `downloads` exposing only Shelfmark `:8084`) are reached over an isolated `arr-bot` bridge network (no qBittorrent/Prowlarr/LAN access). Host data
+  (`CONTAINERS=1`, everything else denied) on an `internal` network; Radarr, Sonarr, `shelfmark-proxy`, `qbit-add-proxy` (POST login/add only), and `prowlarr-ro-proxy` (GET search/download only) are reached over an isolated `arr-bot` bridge network (no qBittorrent delete/prefs, no Prowlarr admin, no LAN access). `homelees-agy-ranker.service` is mounted read-write only as a Unix socket (`/run/homelees-agy-ranker:/run/agy-ranker`). Host data
   comes from `/var/lib/homelees-status/*.json` (read-only mount), written by
   `homelees-healthcheck` and `homelees-backup`. Container is read-only, non-root,
   all capabilities dropped, 128 MB limit. Loopback-only callback port (`127.0.0.1:8787`).
-- Secrets: `.env` here (`TG_TOKEN`, `TG_CHAT_ID`, `TG_USER_MAP`, `BOT_AUTH_SECRET`, `RADARR_API_KEY`, `SONARR_API_KEY`, `SHELFMARK_API_KEY`), `downloads/.env` (`SHELFMARK_API_KEY`), `sso/.env` (`BOT_AUTH_SECRET`), and `/etc/homelees/telegram.env` (all 0600). **Rotate the token**: `/revoke` in
+- Secrets: `.env` here (`TG_TOKEN`, `TG_CHAT_ID`, `TG_USER_MAP`, `BOT_AUTH_SECRET`, `RADARR_API_KEY`, `SONARR_API_KEY`, `PROWLARR_API_KEY`, `SHELFMARK_API_KEY`, `QBITTORRENT_USER`, `QBITTORRENT_PASSWORD`, `ENABLE_SMART_SEARCH`, `ENABLE_AGY_RANKER`, `AGY_RANKER_MODE`), `downloads/.env` (`SHELFMARK_API_KEY`), `sso/.env` (`BOT_AUTH_SECRET`), and `/etc/homelees/telegram.env` (all 0600). **Rotate the token**: `/revoke` in
   @BotFather, then update both files and `sudo docker compose up -d` here.
 
 ```bash
