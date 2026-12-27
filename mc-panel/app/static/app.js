@@ -842,8 +842,44 @@
   }
   $("#mods-search").oninput = renderMods;
 
+  // ---------- Windows XP Taskbar ----------
+  function getHomeDashboardUrl() {
+    const h = location.hostname || "localhost";
+    if (h.startsWith("mc.")) {
+      return `${location.protocol}//home.${h.slice(3)}/`;
+    }
+    return `http://${h}:3000/`;
+  }
+
+  function formatXpTime() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+
+  function initTaskbar() {
+    const homeBtn = $("#xp-home-btn");
+    if (homeBtn) homeBtn.href = getHomeDashboardUrl();
+
+    const scrollTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
+    const startBtn = $("#xp-start-btn");
+    if (startBtn) startBtn.onclick = scrollTop;
+    const ffBtn = $("#xp-featherforge-btn");
+    if (ffBtn) ffBtn.onclick = scrollTop;
+
+    const clockEl = $("#xp-tray-clock");
+    if (clockEl) {
+      clockEl.textContent = formatXpTime();
+      setInterval(() => {
+        clockEl.textContent = formatXpTime();
+      }, 15000);
+    }
+  }
+
   // ---------- Boot ----------
   initTheme();
+  initTaskbar();
   loadOverview();
   loadTelemetry();
   state.pollTimer = setInterval(() => {
