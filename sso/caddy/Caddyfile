@@ -66,7 +66,10 @@
 	@books host books.{$DOMAIN}
 	handle @books {
 		import sso                              # /opds, /kosync bypassed (CWA basic auth)
-		reverse_proxy 127.0.0.1:8083
+		reverse_proxy 127.0.0.1:8083 {
+			header_down -X-Frame-Options
+			header_down Content-Security-Policy "frame-ancestors 'self' https://home.{$DOMAIN}"
+		}
 	}
 	@prowlarr host prowlarr.{$DOMAIN}
 	handle @prowlarr {
@@ -85,6 +88,8 @@
 			header_up Host 127.0.0.1:8080        # qBittorrent host-header validation
 			header_up -Origin
 			header_up -Referer
+			header_down -X-Frame-Options
+			header_down Content-Security-Policy "frame-ancestors 'self'" "frame-ancestors 'self' https://home.{$DOMAIN}"
 		}
 	}
 	@cockpit host cockpit.{$DOMAIN}
@@ -119,7 +124,10 @@
 	}
 	@beszel host beszel.{$DOMAIN}
 	handle @beszel {
-		reverse_proxy 127.0.0.1:8090
+		reverse_proxy 127.0.0.1:8090 {
+			header_down -X-Frame-Options
+			header_down Content-Security-Policy "frame-ancestors 'self' https://home.{$DOMAIN}"
+		}
 	}
 	@mc host mc.{$DOMAIN}
 	handle @mc {
