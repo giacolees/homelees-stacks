@@ -7,6 +7,7 @@ Least-privilege design:
   2-step Telegram confirmation within an unlocked Authelia session); qBittorrent
   remains strictly add-only.
 """
+import asyncio
 import os
 import re
 from collections import Counter
@@ -258,6 +259,36 @@ def parse_number_selection(text: str, valid_numbers: set[int]) -> list[int]:
     return sorted(selected)
 
 
+def _fuzzy_match_local(term: str, items: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
+    """Match a query against local Radarr/Sonarr library items (title + alternateTitles) when upstream lookup fails."""
+    q_norm = re.sub(r"[^a-z0-9]+", " ", (term or "").lower()).strip()
+    if not q_norm:
+        return []
+    q_tokens = [t.rstrip("s") if len(t) > 3 else t for t in q_norm.split()]
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for it in items:
+        names = [it.get("title") or "", it.get("originalTitle") or ""]
+        names += [a.get("title") or "" for a in (it.get("alternateTitles") or []) if isinstance(a, dict)]
+        best = 0
+        for name in names:
+            n_norm = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+            if not n_norm:
+                continue
+            if n_norm == q_norm:
+                best = max(best, 100)
+            elif q_norm in n_norm or n_norm in q_norm:
+                best = max(best, 80)
+            else:
+                n_tokens = {t.rstrip("s") if len(t) > 3 else t for t in n_norm.split()}
+                hits = sum(1 for qt in q_tokens if qt in n_tokens)
+                if q_tokens and hits >= max(1, len(q_tokens) - 1) and hits / len(q_tokens) >= 0.6:
+                    best = max(best, int(60 * hits / len(q_tokens)))
+        if best > 0:
+            scored.append((best, it))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [it for _, it in scored[:limit]]
+
+
 class MediaClient:
     def __init__(self) -> None:
         self.radarr_url = os.environ.get("RADARR_URL", "http://radarr:7878").rstrip("/")
@@ -293,8 +324,24 @@ class MediaClient:
 
     # ----------------------------------------------------------------- Radarr
     async def lookup_movies(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
-        res = await self._req(self.radarr_url, self.radarr_key, "GET", "movie/lookup", params={"term": term})
-        return (res or [])[:limit]
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                res = await self._req(self.radarr_url, self.radarr_key, "GET", "movie/lookup", params={"term": term})
+                return (res or [])[:limit]
+            except ArrError as e:
+                last_err = e
+                if attempt == 0:
+                    await asyncio.sleep(1.5)
+        # Upstream lookup (TMDB) failed after retry: fall back to local Radarr library
+        try:
+            local = await self._req(self.radarr_url, self.radarr_key, "GET", "movie") or []
+            matches = _fuzzy_match_local(term, local, limit=limit)
+            if matches:
+                return matches
+        except ArrError:
+            pass
+        raise last_err  # type: ignore[misc]
 
     async def ensure_movie(self, tmdb_id: int, profile_id: int = 1) -> tuple[dict[str, Any], bool]:
         existing = await self._req(self.radarr_url, self.radarr_key, "GET", "movie", params={"tmdbId": tmdb_id})
@@ -349,8 +396,24 @@ class MediaClient:
 
     # ----------------------------------------------------------------- Sonarr
     async def lookup_series(self, term: str, limit: int = 5) -> list[dict[str, Any]]:
-        res = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series/lookup", params={"term": term})
-        return (res or [])[:limit]
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                res = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series/lookup", params={"term": term})
+                return (res or [])[:limit]
+            except ArrError as e:
+                last_err = e
+                if attempt == 0:
+                    await asyncio.sleep(1.5)
+        # Upstream lookup (SkyHook/TVDB) failed after retry: fall back to local Sonarr library
+        try:
+            local = await self._req(self.sonarr_url, self.sonarr_key, "GET", "series") or []
+            matches = _fuzzy_match_local(term, local, limit=limit)
+            if matches:
+                return matches
+        except ArrError:
+            pass
+        raise last_err  # type: ignore[misc]
 
     async def ensure_series(
         self, tvdb_id: int, series_type: str = "standard", profile_id: int = 1

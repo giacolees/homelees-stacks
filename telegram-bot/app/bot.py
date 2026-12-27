@@ -404,7 +404,36 @@ async def _run_lookup(
     try:
         items = await (media.lookup_movies(query) if kind == "film" else media.lookup_series(query))
     except ArrError as e:
-        await status_msg.edit_text(f"⚠️ Lookup failed: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+        cat = "movies" if kind == "film" else "tv"
+        fid = _new_flow(
+            ctx,
+            u.id,
+            step="magnet_only",
+            category=cat,
+            title=query,
+            cancel_action="cancel",
+            search_meta={"kind": kind, "title": query, "year": None, "user_query": query},
+        )
+        body = (
+            f"⚠️ Metadata lookup failed (upstream server blip): <code>{html.escape(str(e)[:180])}</code>\n\n"
+            f"You can still search directly with <b>Smart ITA</b> or paste a magnet link:"
+        )
+        if smart.enabled:
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔎 Smart ITA", callback_data=f"dl:smart:{fid}"),
+                    InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                ],
+                [InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}")],
+            ])
+        else:
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🧲 Send Magnet", callback_data=f"dl:magnet:{fid}"),
+                InlineKeyboardButton("❌ Cancel", callback_data=f"dl:cancel:{fid}"),
+            ]])
+        _flows(ctx)[fid]["fallback_text"] = body
+        _flows(ctx)[fid]["fallback_markup"] = kb
+        await status_msg.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
 
     if not items:
