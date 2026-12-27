@@ -17,6 +17,8 @@ services:
       - TELEMETRY_DIR=/data/telemetry
       - LAN_IP=${LAN_IP:?run host/site-env.sh}
       - NB_HOST=${NB_HOST:?run host/site-env.sh}
+      - NB_IP=${NB_IP:?run host/site-env.sh}
+      - DOMAIN=${DOMAIN:?run host/site-env.sh}
     ports:
       # LAN + loopback (loopback is Caddy's private path)
       - "${LAN_IP:?run host/site-env.sh}:8085:8085"

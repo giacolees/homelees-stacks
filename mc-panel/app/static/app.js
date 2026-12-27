@@ -105,18 +105,50 @@
 
   // ---------- Theme ----------
   function initTheme() {
-    const saved = localStorage.getItem("mc-panel-theme") || "dark";
-    setTheme(saved);
+    const params = new URLSearchParams(location.search);
+    const embedTheme = params.get("theme");
+    const saved =
+      embedTheme === "light" || embedTheme === "dark"
+        ? embedTheme
+        : localStorage.getItem("mc-panel-theme") || "dark";
+    setTheme(saved, !(embedTheme === "light" || embedTheme === "dark"));
     $("#btn-theme").onclick = () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      setTheme(next);
+      setTheme(next, true);
     };
   }
-  function setTheme(theme) {
+  function setTheme(theme, persist = true) {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("mc-panel-theme", theme);
+    if (persist) localStorage.setItem("mc-panel-theme", theme);
     $("#icon-sun").hidden = theme !== "dark";
     $("#icon-moon").hidden = theme === "dark";
+  }
+
+  // ---------- Embedded Mode (Homelees XP Window) ----------
+  function isAllowedParentOrigin(origin) {
+    try {
+      const u = new URL(origin);
+      const h = location.hostname;
+      if (u.port === "3000" && u.hostname === h) return true;
+      if (h.startsWith("mc.") && u.hostname === `home.${h.slice(3)}`) return true;
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  function initEmbed() {
+    const params = new URLSearchParams(location.search);
+    if (params.get("embed") === "1") {
+      document.documentElement.dataset.embed = "1";
+    }
+    window.addEventListener("message", (ev) => {
+      if (!isAllowedParentOrigin(ev.origin)) return;
+      const msg = ev.data;
+      if (msg && msg.type === "homelees-theme" && (msg.theme === "light" || msg.theme === "dark")) {
+        setTheme(msg.theme, false);
+      }
+    });
   }
 
   // ---------- Copy chips ----------
@@ -842,44 +874,9 @@
   }
   $("#mods-search").oninput = renderMods;
 
-  // ---------- Windows XP Taskbar ----------
-  function getHomeDashboardUrl() {
-    const h = location.hostname || "localhost";
-    if (h.startsWith("mc.")) {
-      return `${location.protocol}//home.${h.slice(3)}/`;
-    }
-    return `http://${h}:3000/`;
-  }
-
-  function formatXpTime() {
-    const d = new Date();
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    return `${hh}:${mm}`;
-  }
-
-  function initTaskbar() {
-    const homeBtn = $("#xp-home-btn");
-    if (homeBtn) homeBtn.href = getHomeDashboardUrl();
-
-    const scrollTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
-    const startBtn = $("#xp-start-btn");
-    if (startBtn) startBtn.onclick = scrollTop;
-    const ffBtn = $("#xp-featherforge-btn");
-    if (ffBtn) ffBtn.onclick = scrollTop;
-
-    const clockEl = $("#xp-tray-clock");
-    if (clockEl) {
-      clockEl.textContent = formatXpTime();
-      setInterval(() => {
-        clockEl.textContent = formatXpTime();
-      }, 15000);
-    }
-  }
-
   // ---------- Boot ----------
+  initEmbed();
   initTheme();
-  initTaskbar();
   loadOverview();
   loadTelemetry();
   state.pollTimer = setInterval(() => {

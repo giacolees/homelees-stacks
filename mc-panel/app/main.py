@@ -39,6 +39,26 @@ SERVER_DIR = Path(os.environ.get("SERVER_DIR", "/data/server"))
 TELEMETRY_DIR = Path(os.environ.get("TELEMETRY_DIR", "/data/telemetry"))
 STATIC_DIR = Path(__file__).parent / "static"
 
+
+def _build_frame_ancestors() -> str:
+    ancestors = ["'self'", "http://localhost:3000", "http://127.0.0.1:3000"]
+    domain = os.environ.get("DOMAIN", "").strip()
+    lan_ip = os.environ.get("LAN_IP", "").strip()
+    nb_host = os.environ.get("NB_HOST", "").strip()
+    nb_ip = os.environ.get("NB_IP", "").strip()
+    if domain:
+        ancestors.append(f"https://home.{domain}")
+    if lan_ip:
+        ancestors.append(f"http://{lan_ip}:3000")
+    if nb_host:
+        ancestors.append(f"http://{nb_host}:3000")
+    if nb_ip:
+        ancestors.append(f"http://{nb_ip}:3000")
+    return " ".join(ancestors)
+
+
+FRAME_ANCESTORS = _build_frame_ancestors()
+
 BACKUPS_DIR = SERVER_DIR / "simplebackups" / "world"
 LOGS_DIR = SERVER_DIR / "logs"
 LATEST_LOG = LOGS_DIR / "latest.log"
@@ -129,7 +149,6 @@ async def security_middleware(request: Request, call_next):
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = (
@@ -138,7 +157,7 @@ async def security_middleware(request: Request, call_next):
         "style-src 'self' 'unsafe-inline'; "
         "script-src 'self'; "
         "connect-src 'self'; "
-        "frame-ancestors 'none'; "
+        f"frame-ancestors {FRAME_ANCESTORS}; "
         "base-uri 'self';"
     )
     return response
@@ -1249,5 +1268,11 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
-def serve_index():
-    return FileResponse(STATIC_DIR / "index.html")
+def serve_index(theme: str = Query(default=""), embed: str = Query(default="")):
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    attrs = ['lang="en"']
+    attrs.append('data-theme="light"' if theme == "light" else 'data-theme="dark"')
+    if embed == "1":
+        attrs.append('data-embed="1"')
+    html = html.replace('<html lang="en" data-theme="dark">', f"<html {' '.join(attrs)}>", 1)
+    return Response(content=html, media_type="text/html; charset=utf-8")
