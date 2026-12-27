@@ -75,9 +75,3 @@
         icon: qbittorrent.png
         href: https://torrent.{{HOMEPAGE_VAR_DOMAIN}}
         description: Torrents (VPN)
-
-- Games:
-    - Featherforge:
-        icon: minecraft.png
-        href: https://mc.{{HOMEPAGE_VAR_DOMAIN}}
-        description: Minecraft · Project OneBlock 0.1.6
