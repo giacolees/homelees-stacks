@@ -39,8 +39,10 @@
 /var/www/html/index.html
 /etc/apt/sources.list.d/netbird.list
 /etc/systemd/system/netbird-forward@.service
+/etc/systemd/system/netbird-forward-udp@.service
 /etc/systemd/system/netbird-forward.target
 /usr/local/sbin/netbird-remote-access.sh
+/usr/local/sbin/udp-forward.py
 /etc/cockpit/cockpit.conf
 /usr/local/sbin/homelees-image-updates
 /etc/systemd/system/homelees-image-updates.service

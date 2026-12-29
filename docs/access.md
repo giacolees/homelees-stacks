@@ -15,9 +15,10 @@ up with `--disable-dns`, no client/server routes). Tailscale was removed on
   works, because the host firewall accepts everything on `wt0`, but
   Docker-published `:port`s are LAN-only (`docker-published-firewall`).
 - **Direct port exceptions**: `netbird-remote-access.sh` runs a
-  `netbird-forward@<port>` socat unit (NetBird IP → `192.168.1.70:<port>`,
-  never loopback) only for ports in `host/netbird-direct.txt` (empty by
-  default; add one only for a native client that can't use the HTTPS name).
+  `netbird-forward@<port>` socat unit (TCP) or `netbird-forward-udp@<port>`
+  (`udp-forward.py`, UDP) forwarding NetBird IP → `192.168.1.70:<port>` (never
+  loopback) only for ports in `host/netbird-direct.txt` (empty by default; add
+  one only for a native client that can't use the HTTPS name).
 - **Add a device**: install the NetBird client, sign in with the same account
   (or a setup key from app.netbird.io → Setup Keys), then open
   `https://home.homelees.party`.

@@ -22,4 +22,5 @@
 8989  docker  sonarr
 9090  host    cockpit
 9696  docker  prowlarr
+24454/udp  docker  featherforge voice (simple voice chat)
 25565  docker  featherforge (minecraft)
