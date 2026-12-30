@@ -10,7 +10,9 @@ Dedicated Minecraft **1.21.1** (NeoForge `21.1.268`) server running **Project On
 * **NetBird:** `homelees.netbird.cloud:25565` (`10.200.82.85:25565`, forwarded via `netbird-forward@25565.service`) · `homelees.netbird.cloud:24454/udp` (Simple Voice Chat, forwarded via `netbird-forward-udp@24454.service` + `/usr/local/sbin/udp-forward.py`)
 * **Management GUI:** `https://mc.homelees.party` / `http://192.168.1.70:8085` (see [Featherforge Panel](mc-panel.md))
 * **Client pack:** Project OneBlock `0.1.6-BETA` (CurseForge Project ID `1850752`, NeoForge `21.1.268`, Minecraft `1.21.1`)
-* **Added mods:** Simple Voice Chat `1.21.1-2.6.22` (`voicechat-neoforge-1.21.1-2.6.22.jar`, Compatibility Version 20 — optional to join, install `2.6.x` NeoForge 1.21.1 client mod for proximity voice chat; `mtu_size=1024` for NetBird's 1280-byte WireGuard MTU)
+* **Added mods:**
+  * Simple Voice Chat `1.21.1-2.6.22` (`voicechat-neoforge-1.21.1-2.6.22.jar`, Compatibility Version 20 — optional to join, install `2.6.x` NeoForge 1.21.1 client mod for proximity voice chat; `mtu_size=1024` for NetBird's 1280-byte WireGuard MTU)
+  * PackagedAuto addons (required on clients): `PackagedExCrafting-1.21.1-4.0.0.12.jar`, `PackagedDraconic-1.21.1-4.0.0.1.jar`, `PackagedMekemicals-1.21.1-2.0.0.8.jar`, `Packaged FAA-1.0.3+build.22.jar`, `PackagedMultiBlock-1.21.1-19.0.2.jar`
 
 ## Storage & Telemetry
 
