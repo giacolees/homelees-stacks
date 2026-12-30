@@ -13,6 +13,7 @@ Dedicated Minecraft **1.21.1** (NeoForge `21.1.268`) server running **Project On
 * **Added mods:**
   * Simple Voice Chat `1.21.1-2.6.22` (`voicechat-neoforge-1.21.1-2.6.22.jar`, Compatibility Version 20 — optional to join, install `2.6.x` NeoForge 1.21.1 client mod for proximity voice chat; `mtu_size=1024` for NetBird's 1280-byte WireGuard MTU)
   * PackagedAuto addons (required on clients): `PackagedExCrafting-1.21.1-4.0.0.12.jar`, `PackagedDraconic-1.21.1-4.0.0.1.jar`, `PackagedMekemicals-1.21.1-2.0.0.8.jar`, `Packaged FAA-1.0.3+build.22.jar`, `PackagedMultiBlock-1.21.1-19.0.2.jar`
+  * Server-side KubeJS fix: `kubejs/server_scripts/packagedmekemicals_fix.js` (restores `packagedmekemicals:chemical_package_filler` recipe using 1.21.1 schema and `#c:` tags)
 
 ## Storage & Telemetry
 
